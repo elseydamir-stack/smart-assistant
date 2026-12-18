@@ -175,6 +175,6 @@ if sub:
     reply, err = None, ""
     with st.spinner("⚡"):
         for mod in ["gemini-3.1-flash-lite", "gemini-3.1-flash", "gemini-3-flash-preview"]:
-            try:
-                reply = st.session_state.client.models.generate_content(model=mod, contents=contents, config=types.GenerateContentConfig(system_instruction=sys_msg, temperature=0.3)).text
-                break
+            if reply is None:
+                try:
+                    reply = st.session_state.client.models.generate_content(model=mod, contents=contents, config=types.GenerateContentConfig(system_instruction=sys_msg, temperature=0.3)).text
