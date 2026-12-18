@@ -1,4 +1,4 @@
-import os, re, asyncio, io, sqlite3, json, base64
+import os, re, asyncio, io, sqlite3, json
 from datetime import datetime
 import streamlit as st
 import streamlit.components.v1 as components
@@ -111,11 +111,12 @@ div[data-testid="stHorizontalBlock"]:first-of-type button {{
 </style>
 """, unsafe_allow_html=True)
 
-# كاميرا ذكية مزدوجة: تحاول فتح الكاميرا الحية أولاً (للابتوب/المتصفح)، وإذا منعها WebView الموبايل تفتح كاميرا/استوديو الأندرويد فوراً
+# كود ذكي يميز بين الموبايل (WebView) والكمبيوتر:
+# في الموبايل يفتح كاميرا/معرض النظام مباشرة بدون getUserMedia الذي يعيد تحميل الصفحة في WebIntoApp
 components.html("""
 <script>
 (function() {
-    function setupCameraModal() {
+    function setupCameraBtn() {
         const doc = window.parent.document;
         doc.querySelectorAll('[class*="viewerBadge"], [data-testid="stDecoration"], footer, header').forEach(el => {
             el.style.display = 'none';
@@ -132,105 +133,78 @@ components.html("""
 
         if (!fileInput || !micBtn) return;
 
-        if (!doc.getElementById('mageco-cam-modal')) {
+        const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+        if (!isMobile && !doc.getElementById('mageco-cam-modal')) {
             const modal = doc.createElement('div');
             modal.id = 'mageco-cam-modal';
             modal.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(0,0,0,0.92);z-index:999999;flex-direction:column;align-items:center;justify-content:center;padding:16px;';
             modal.innerHTML = `
                 <video id="mageco-cam-video" autoplay playsinline style="width:100%;max-width:480px;border-radius:14px;background:#000;max-height:70vh;object-fit:cover;"></video>
                 <div style="display:flex;gap:14px;margin-top:16px;align-items:center;">
-                    <button id="mageco-cam-switch" type="button" style="background:#334155;color:#fff;border:none;border-radius:50%;width:48px;height:48px;font-size:20px;cursor:pointer;">🔄</button>
                     <button id="mageco-cam-snap" type="button" style="background:#ef4444;color:#fff;border:4px solid #fff;border-radius:50%;width:68px;height:68px;font-size:24px;cursor:pointer;">📸</button>
                     <button id="mageco-cam-close" type="button" style="background:#334155;color:#fff;border:none;border-radius:50%;width:48px;height:48px;font-size:20px;cursor:pointer;">✖</button>
                 </div>
             `;
             doc.body.appendChild(modal);
+
+            let currentStream = null;
+            doc.getElementById('mageco-cam-close').onclick = function() {
+                if (currentStream) { currentStream.getTracks().forEach(t => t.stop()); currentStream = null; }
+                modal.style.display = 'none';
+            };
+            doc.getElementById('mageco-cam-snap').onclick = function() {
+                const video = doc.getElementById('mageco-cam-video');
+                const canvas = doc.createElement('canvas');
+                canvas.width = video.videoWidth || 1280;
+                canvas.height = video.videoHeight || 720;
+                canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+                canvas.toBlob(function(blob) {
+                    const file = new File([blob], "camera_" + Date.now() + ".jpg", { type: "image/jpeg" });
+                    const dt = new DataTransfer();
+                    dt.items.add(file);
+                    fileInput.files = dt.files;
+                    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    if (currentStream) { currentStream.getTracks().forEach(t => t.stop()); currentStream = null; }
+                    modal.style.display = 'none';
+                }, 'image/jpeg', 0.9);
+            };
+            window.openDesktopCam = async function() {
+                try {
+                    currentStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                    doc.getElementById('mageco-cam-video').srcObject = currentStream;
+                    modal.style.display = 'flex';
+                } catch (e) {
+                    fileInput.click();
+                }
+            };
         }
-
-        let currentStream = null;
-        let facingMode = 'environment';
-
-        function fallbackToNativePicker() {
-            fileInput.removeAttribute('capture');
-            fileInput.setAttribute('accept', 'image/*');
-            try {
-                fileInput.click();
-            } catch (e) {
-                if (plusBtn) plusBtn.click();
-            }
-            setTimeout(() => {
-                fileInput.setAttribute('accept', '.pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg');
-            }, 1500);
-        }
-
-        async function startStream() {
-            const modal = doc.getElementById('mageco-cam-modal');
-            const video = doc.getElementById('mageco-cam-video');
-            if (currentStream) {
-                currentStream.getTracks().forEach(t => t.stop());
-            }
-            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                fallbackToNativePicker();
-                return;
-            }
-            try {
-                currentStream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: { ideal: facingMode } },
-                    audio: false
-                });
-                video.srcObject = currentStream;
-                modal.style.display = 'flex';
-            } catch (err) {
-                fallbackToNativePicker();
-            }
-        }
-
-        function stopStream() {
-            const modal = doc.getElementById('mageco-cam-modal');
-            if (currentStream) {
-                currentStream.getTracks().forEach(t => t.stop());
-                currentStream = null;
-            }
-            modal.style.display = 'none';
-        }
-
-        doc.getElementById('mageco-cam-close').onclick = stopStream;
-        doc.getElementById('mageco-cam-switch').onclick = function() {
-            facingMode = (facingMode === 'environment') ? 'user' : 'environment';
-            startStream();
-        };
-
-        doc.getElementById('mageco-cam-snap').onclick = function() {
-            const video = doc.getElementById('mageco-cam-video');
-            const canvas = doc.createElement('canvas');
-            canvas.width = video.videoWidth || 1280;
-            canvas.height = video.videoHeight || 720;
-            canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-            canvas.toBlob(function(blob) {
-                const file = new File([blob], "camera_" + Date.now() + ".jpg", { type: "image/jpeg" });
-                const dt = new DataTransfer();
-                dt.items.add(file);
-                fileInput.files = dt.files;
-                fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-                stopStream();
-            }, 'image/jpeg', 0.9);
-        };
 
         const camBtn = doc.createElement('button');
         camBtn.id = 'mageco-cam-btn';
         camBtn.type = 'button';
-        camBtn.title = 'تصوير بالكاميرا';
+        camBtn.title = 'تصوير أو اختيار صورة';
         camBtn.innerHTML = '📷';
         camBtn.style.cssText = 'background:transparent;border:none;font-size:20px;cursor:pointer;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;opacity:0.9;';
         camBtn.onclick = function(e) {
             e.preventDefault();
             e.stopPropagation();
-            startStream();
+            if (!isMobile && window.openDesktopCam) {
+                window.openDesktopCam();
+            } else {
+                // على الموبايل: نفتح محدد الملفات/الكاميرا الأصلي مباشرة بنفس آلية زر +
+                fileInput.removeAttribute('capture');
+                fileInput.setAttribute('accept', 'image/*');
+                fileInput.click();
+                setTimeout(() => {
+                    fileInput.setAttribute('accept', '.pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg');
+                }, 1500);
+            }
         };
 
         micBtn.parentNode.insertBefore(camBtn, micBtn);
     }
-    setInterval(setupCameraModal, 600);
+    setInterval(setupCameraBtn, 600);
 })();
 </script>
 """, height=0, width=0)
