@@ -177,4 +177,12 @@ if sub:
         for mod in ["gemini-3.1-flash-lite", "gemini-3.1-flash", "gemini-3-flash-preview"]:
             if reply is None:
                 try:
-                    reply = st.session_state.client.models.generate_content(model=mod, contents=contents, config=types.GenerateContentConfig(system_instruction=sys_msg, temperature=0.3)).text
+                    cfg = types.GenerateContentConfig(system_instruction=sys_msg, temperature=0.3)
+                    res = st.session_state.client.models.generate_content(model=mod, contents=contents, config=cfg)
+                    reply = res.text
+                except Exception as e:
+                    err = str(e)
+    reply = reply or f"⚠️ خطأ:\n{chr(96)}{err}{chr(96)}"
+    st.session_state.messages.append({"role": "assistant", "content": reply})
+    with st.chat_message("assistant"):
+        show_reply(reply, len(st.session_state.messages) - 1, voice_id)
