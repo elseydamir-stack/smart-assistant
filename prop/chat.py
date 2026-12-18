@@ -10,10 +10,8 @@ from docx import Document
 from pptx import Presentation
 import edge_tts
 
-# 1. إعداد التطبيق ليظهر كبرنامج هاتف مستقل
 st.set_page_config(page_title="المساعد الهندسي الذكي", page_icon="⚙️", layout="centered", initial_sidebar_state="collapsed")
 
-# 2. إخفاء قوائم وشريط Streamlit العلوي وتنسيق الواجهة مثل Gemini
 st.markdown("""
 <style>
 #MainMenu, footer, header {visibility: hidden;}
@@ -24,9 +22,9 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# 3. تحميل الملفات من مجلد نسبي (يعمل على الكمبيوتر والسيرفر)
 def load_docs_once(folder="docs"):
-    if "docs_data" in st.session_state: return st.session_state.docs_data
+    if "docs_data" in st.session_state:
+        return st.session_state.docs_data
     if not os.path.exists(folder):
         os.makedirs(folder, exist_ok=True)
         st.session_state.docs_data = ([], [], [])
@@ -43,28 +41,33 @@ def load_docs_once(folder="docs"):
                 if ext.endswith(".pdf"):
                     for i, p in enumerate(PdfReader(fp).pages):
                         t = p.extract_text() or ""
-                        if t.strip(): chunks.append((subj, rel, f"[{rel} | ص{i+1}]\n{t}"))
+                        if t.strip():
+                            chunks.append((subj, rel, f"[{rel} | ص{i+1}]\n{t}"))
                     files_out.append(rel)
                 elif ext.endswith(".docx"):
                     t = "\n".join(p.text for p in Document(fp).paragraphs if p.text.strip())
-                    for i in range(0, len(t), 2000): chunks.append((subj, rel, f"[{rel}]\n{t[i:i+2000]}"))
+                    for i in range(0, len(t), 2000):
+                        chunks.append((subj, rel, f"[{rel}]\n{t[i:i+2000]}"))
                     files_out.append(rel)
                 elif ext.endswith(".pptx"):
                     for i, s in enumerate(Presentation(fp).slides):
                         t = "\n".join(sh.text for sh in s.shapes if hasattr(sh, "text") and sh.text.strip())
-                        if t: chunks.append((subj, rel, f"[{rel} | شريحة{i+1}]\n{t}"))
+                        if t:
+                            chunks.append((subj, rel, f"[{rel} | شريحة{i+1}]\n{t}"))
                     files_out.append(rel)
                 elif ext.endswith(".txt"):
-                    with open(fp, encoding="utf-8") as f: t = f.read()
-                    for i in range(0, len(t), 2000): chunks.append((subj, rel, f"[{rel}]\n{t[i:i+2000]}"))
+                    with open(fp, encoding="utf-8") as f:
+                        t = f.read()
+                    for i in range(0, len(t), 2000):
+                        chunks.append((subj, rel, f"[{rel}]\n{t[i:i+2000]}"))
                     files_out.append(rel)
-            except Exception: pass
+            except Exception:
+                pass
     st.session_state.docs_data = (chunks, files_out, sorted(subjs))
     return st.session_state.docs_data
 
 all_chunks, files_list, subjects_list = load_docs_once()
 
-# 4. القائمة الجانبية: التسجيل الاختياري بحساب جوجل + إعدادات المادة والصوت
 with st.sidebar:
     st.subheader("👤 الحساب")
     try:
@@ -104,33 +107,42 @@ async def _tts(txt, vid):
     comm = edge_tts.Communicate(txt, vid, rate="+12%")
     out = b""
     async for ch in comm.stream():
-        if ch["type"] == "audio": out += ch["data"]
+        if ch["type"] == "audio":
+            out += ch["data"]
     return out
 
 def speak(text, vid):
     t3 = chr(96) * 3
     clean = re.sub(r"\s+", " ", re.sub(r"[#*`_~>\[\]\(\)|]", " ", re.sub(t3 + r".*?" + t3, "", text, flags=re.DOTALL))).strip()
-    if not clean: return None
+    if not clean:
+        return None
     try:
         loop = asyncio.new_event_loop()
         data = loop.run_until_complete(_tts(clean[:800], vid))
         loop.close()
         return data
-    except Exception: return None
+    except Exception:
+        return None
 
 def read_att(f):
     n, txt, img = f.name.lower(), "", None
-    if n.endswith((".png", ".jpg", ".jpeg", ".webp")): img = Image.open(f)
-    elif n.endswith(".pdf"): txt = "\n".join(p.extract_text() or "" for p in PdfReader(f).pages[:10])
-    elif n.endswith(".docx"): txt = "\n".join(p.text for p in Document(f).paragraphs)
-    elif n.endswith(".pptx"): txt = "\n".join(sh.text for s in Presentation(f).slides for sh in s.shapes if hasattr(sh, "text"))
-    elif n.endswith(".txt"): txt = f.getvalue().decode("utf-8", errors="ignore")
+    if n.endswith((".png", ".jpg", ".jpeg", ".webp")):
+        img = Image.open(f)
+    elif n.endswith(".pdf"):
+        txt = "\n".join(p.extract_text() or "" for p in PdfReader(f).pages[:10])
+    elif n.endswith(".docx"):
+        txt = "\n".join(p.text for p in Document(f).paragraphs)
+    elif n.endswith(".pptx"):
+        txt = "\n".join(sh.text for s in Presentation(f).slides for sh in s.shapes if hasattr(sh, "text"))
+    elif n.endswith(".txt"):
+        txt = f.getvalue().decode("utf-8", errors="ignore")
     return txt, img
 
 def search_docs(q, chunks, s_filter):
     ignore = {"هاي", "هلو", "اهلا", "أهلا", "السلام", "عليكم", "ازيك", "عامل", "ايه", "إيه", "hi", "hello", "hey", "مرحبا", "صباح", "مساء", "زهقان", "هزر", "يا", "عم", "عايز", "ممكن", "اشرح", "شرح", "معنى", "ماهو", "كيف", "لماذا", "اعمل", "ارسم", "فهمني", "قولي", "يعني"}
     kws = [re.sub(r'[^\w]', '', w.lower()) for w in q.split() if len(w) >= 3 and re.sub(r'[^\w]', '', w.lower()) not in ignore]
-    if not kws: return ""
+    if not kws:
+        return ""
     filt = [(rel, t) for s, rel, t in chunks if s_filter == "الكل" or s == s_filter]
     scored = sorted([(sc, t) for rel, t in filt if (sc := sum(15 for k in kws if k in rel.lower()) + sum(len(re.findall(r'\b' + re.escape(k) + r'\b', t.lower())) * len(k) for k in kws)) >= 10], key=lambda x: x[0], reverse=True)
     return "\n---\n".join(t for sc, t in scored[:2])[:4000]
@@ -144,15 +156,18 @@ def show_reply(text, idx, vid):
         try:
             plt.close('all')
             exec(code, {"plt": plt, "patches": patches})
-            if plt.gcf().get_axes(): st.pyplot(plt.gcf())
+            if plt.gcf().get_axes():
+                st.pyplot(plt.gcf())
             plt.close('all')
-        except Exception as e: st.warning(f"خطأ رسم: {e}")
+        except Exception as e:
+            st.warning(f"خطأ رسم: {e}")
     if st.button("🔊", key=f"spk_{idx}"):
         aud = speak(text, vid)
-        if aud is not None: st.audio(aud, format="audio/mp3", autoplay=True)
-        else: st.warning("تأكد من اتصال الإنترنت لتشغيل الصوت")
+        if aud is not None:
+            st.audio(aud, format="audio/mp3", autoplay=True)
+        else:
+            st.warning("تأكد من اتصال الإنترنت لتشغيل الصوت")
 
-# 5. قراءة مفتاح Gemini بأمان من إعدادات Streamlit
 api_key = st.secrets.get("GEMINI_API_KEY", "")
 if "client" not in st.session_state:
     st.session_state.client = genai.Client(api_key=api_key)
@@ -164,8 +179,10 @@ if not st.session_state.messages:
 
 for idx, m in enumerate(st.session_state.messages):
     with st.chat_message(m["role"]):
-        if m["role"] == "assistant": show_reply(m["content"], idx, voice_id)
-        else: st.markdown(m["content"])
+        if m["role"] == "assistant":
+            show_reply(m["content"], idx, voice_id)
+        else:
+            st.markdown(m["content"])
 
 sub = st.chat_input(f"اكتب، أرفق (+)، أو تحدث (🎤) في ({subj})...", accept_file=True, accept_audio=True, file_type=["pdf", "docx", "pptx", "txt", "png", "jpg", "jpeg"])
 
@@ -175,11 +192,13 @@ if sub:
     audio_bytes = sub.audio.getvalue() if sub.audio else None
     disp = prompt_txt + (f"\n📎 `{', '.join(f.name for f in files_in)}`" if files_in else "")
     st.session_state.messages.append({"role": "user", "content": disp})
-    with st.chat_message("user"): st.markdown(disp)
+    with st.chat_message("user"):
+        st.markdown(disp)
     att_txt, att_imgs = "", []
     for f in files_in:
         ft, fi = read_att(f)
-        if ft: att_txt += f"\n[{f.name}]\n{ft[:10000]}"
+        if ft:
+            att_txt += f"\n[{f.name}]\n{ft[:10000]}"
         if fi:
             st.image(fi, width=250)
             att_imgs.append(fi)
@@ -191,5 +210,3 @@ if sub:
     contents = [full_q] + att_imgs + ([types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav")] if audio_bytes else [])
     reply, err = None, ""
     with st.spinner("⚡"):
-        for mod in ["gemini-2.5-flash", "gemini-2.0-flash"]:
-            try:
