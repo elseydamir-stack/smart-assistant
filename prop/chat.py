@@ -121,19 +121,29 @@ def search_docs(q, chunks, s_filter):
     scored = sorted([(sc, t) for rel, t in filt if (sc := sum(15 for k in kws if k in rel.lower()) + sum(len(re.findall(r'\b' + re.escape(k) + r'\b', t.lower())) * len(k) for k in kws)) >= 10], key=lambda x: x[0], reverse=True)
     return "\n---\n".join(t for sc, t in scored[:2])[:4000]
 
+from gtts import gTTS
+import io
+
 @st.cache_data(show_spinner=False)
 def get_fast_audio(clean_txt, vid):
-    async def _run():
-        comm = edge_tts.Communicate(clean_txt, vid, rate="+18%")
-        out = bytearray()
-        async for ch in comm.stream():
-            if ch["type"] == "audio":
-                out.extend(ch["data"])
-        return bytes(out)
-    loop = asyncio.new_event_loop()
-    data = loop.run_until_complete(_run())
-    loop.close()
-    return data
+    try:
+        async def _run():
+            comm = edge_tts.Communicate(clean_txt, vid, rate="+18%")
+            out = bytearray()
+            async for ch in comm.stream():
+                if ch["type"] == "audio":
+                    out.extend(ch["data"])
+            return bytes(out)
+        loop = asyncio.new_event_loop()
+        data = loop.run_until_complete(_run())
+        loop.close()
+        if data:
+            return data
+    except Exception:
+        pass
+    fp = io.BytesIO()
+    gTTS(text=clean_txt, lang="ar").write_to_fp(fp)
+    return fp.getvalue()
 
 def show_reply(text, idx, vid):
     t3 = chr(96) * 3
