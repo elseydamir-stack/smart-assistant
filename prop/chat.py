@@ -1,4 +1,4 @@
-import os, re, asyncio, io, sqlite3, json, base64
+import os, re, asyncio, io, sqlite3, json, uuid
 from datetime import datetime
 import streamlit as st
 import streamlit.components.v1 as components
@@ -13,7 +13,7 @@ from pptx import Presentation
 import edge_tts
 from gtts import gTTS
 
-st.set_page_config(page_title="المساعد الهندسي الذكي", page_icon="⚙️", layout="centered", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="mageco Ai", page_icon="⚙️", layout="centered", initial_sidebar_state="collapsed")
 
 if "theme_mode" not in st.session_state:
     st.session_state.theme_mode = "light"
@@ -66,9 +66,16 @@ theme_css = """
 
 st.markdown(f"""
 <style>
-#MainMenu, footer, header, [data-testid="stToolbar"], [data-testid="stDecoration"], [data-testid="stStatusWidget"], .viewerBadge_container__1QSob, .styles_viewerBadge__1yB5_, iframe[title="streamlit_badge"] {{
+#MainMenu, footer, header,
+[data-testid="stToolbar"], [data-testid="stDecoration"], [data-testid="stStatusWidget"],
+[data-testid="manage-app-button"], .stAppDeployButton,
+div[class*="viewerBadge"], div[class*="StatusWidget"], a[href*="streamlit.io"] {{
     display: none !important;
     visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    height: 0 !important;
+    width: 0 !important;
 }}
 html, body, [data-testid="stAppViewContainer"] {{
     overscroll-behavior-y: none !important;
@@ -111,156 +118,157 @@ div[data-testid="stHorizontalBlock"]:first-of-type button {{
 </style>
 """, unsafe_allow_html=True)
 
-# كاميرا ذكية مزدوجة: تحاول فتح الكاميرا الحية أولاً (للابتوب/المتصفح)، وإذا منعها WebView الموبايل تفتح كاميرا/استوديو الأندرويد فوراً
+# 1. عزل محادثات كل مستخدم عن الآخر باستخدام معرف فريد لكل جهاز (localStorage + URL uid)
+# 2. إخفاء شارات Streamlit السفلية تماماً
+# 3. زر الكاميرا المدمج
 components.html("""
 <script>
 (function() {
-    function setupCameraModal() {
-        const doc = window.parent.document;
-        doc.querySelectorAll('[class*="viewerBadge"], [data-testid="stDecoration"], footer, header').forEach(el => {
-            el.style.display = 'none';
+    const win = window.parent;
+    const doc = win.document;
+
+    // إنشاء أو استرجاع معرف الجهاز الفريد لعزل محادثات كل شخص
+    let uid = win.localStorage.getItem('mageco_device_uid');
+    if (!uid) {
+        uid = 'u_' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
+        win.localStorage.setItem('mageco_device_uid', uid);
+    }
+    const url = new URL(win.location.href);
+    if (url.searchParams.get('uid') !== uid) {
+        url.searchParams.set('uid', uid);
+        win.location.replace(url.toString());
+        return;
+    }
+
+    function setupUI() {
+        // إزالة شارة Streamlit الحمراء والتاج من الجذور
+        doc.querySelectorAll('[class*="viewerBadge"], [data-testid="manage-app-button"], [data-testid="stDecoration"], a[href*="streamlit.io"]').forEach(el => {
+            el.remove();
         });
 
         const chatInput = doc.querySelector('[data-testid="stChatInput"]');
         if (!chatInput || doc.getElementById('mageco-cam-btn')) return;
 
         const fileInput = chatInput.querySelector('input[type="file"]');
-        const plusBtn = chatInput.querySelector('button[aria-label*="Upload"], button[data-testid="stChatInputFileUploadButton"]')
-                     || chatInput.querySelectorAll('button')[0];
         const micBtn = chatInput.querySelector('button[aria-label*="audio"], button[aria-label*="Record"], button[data-testid="stChatInputAudioButton"]') 
                     || chatInput.querySelectorAll('button')[chatInput.querySelectorAll('button').length - 2];
 
         if (!fileInput || !micBtn) return;
 
-        if (!doc.getElementById('mageco-cam-modal')) {
+        const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+        if (!isMobile && !doc.getElementById('mageco-cam-modal')) {
             const modal = doc.createElement('div');
             modal.id = 'mageco-cam-modal';
             modal.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(0,0,0,0.92);z-index:999999;flex-direction:column;align-items:center;justify-content:center;padding:16px;';
             modal.innerHTML = `
                 <video id="mageco-cam-video" autoplay playsinline style="width:100%;max-width:480px;border-radius:14px;background:#000;max-height:70vh;object-fit:cover;"></video>
                 <div style="display:flex;gap:14px;margin-top:16px;align-items:center;">
-                    <button id="mageco-cam-switch" type="button" style="background:#334155;color:#fff;border:none;border-radius:50%;width:48px;height:48px;font-size:20px;cursor:pointer;">🔄</button>
                     <button id="mageco-cam-snap" type="button" style="background:#ef4444;color:#fff;border:4px solid #fff;border-radius:50%;width:68px;height:68px;font-size:24px;cursor:pointer;">📸</button>
                     <button id="mageco-cam-close" type="button" style="background:#334155;color:#fff;border:none;border-radius:50%;width:48px;height:48px;font-size:20px;cursor:pointer;">✖</button>
                 </div>
             `;
             doc.body.appendChild(modal);
+
+            let currentStream = null;
+            doc.getElementById('mageco-cam-close').onclick = function() {
+                if (currentStream) { currentStream.getTracks().forEach(t => t.stop()); currentStream = null; }
+                modal.style.display = 'none';
+            };
+            doc.getElementById('mageco-cam-snap').onclick = function() {
+                const video = doc.getElementById('mageco-cam-video');
+                const canvas = doc.createElement('canvas');
+                canvas.width = video.videoWidth || 1280;
+                canvas.height = video.videoHeight || 720;
+                canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+                canvas.toBlob(function(blob) {
+                    const file = new File([blob], "camera_" + Date.now() + ".jpg", { type: "image/jpeg" });
+                    const dt = new DataTransfer();
+                    dt.items.add(file);
+                    fileInput.files = dt.files;
+                    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    if (currentStream) { currentStream.getTracks().forEach(t => t.stop()); currentStream = null; }
+                    modal.style.display = 'none';
+                }, 'image/jpeg', 0.9);
+            };
+            win.openDesktopCam = async function() {
+                try {
+                    currentStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                    doc.getElementById('mageco-cam-video').srcObject = currentStream;
+                    modal.style.display = 'flex';
+                } catch (e) {
+                    fileInput.click();
+                }
+            };
         }
-
-        let currentStream = null;
-        let facingMode = 'environment';
-
-        function fallbackToNativePicker() {
-            fileInput.removeAttribute('capture');
-            fileInput.setAttribute('accept', 'image/*');
-            try {
-                fileInput.click();
-            } catch (e) {
-                if (plusBtn) plusBtn.click();
-            }
-            setTimeout(() => {
-                fileInput.setAttribute('accept', '.pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg');
-            }, 1500);
-        }
-
-        async function startStream() {
-            const modal = doc.getElementById('mageco-cam-modal');
-            const video = doc.getElementById('mageco-cam-video');
-            if (currentStream) {
-                currentStream.getTracks().forEach(t => t.stop());
-            }
-            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                fallbackToNativePicker();
-                return;
-            }
-            try {
-                currentStream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: { ideal: facingMode } },
-                    audio: false
-                });
-                video.srcObject = currentStream;
-                modal.style.display = 'flex';
-            } catch (err) {
-                fallbackToNativePicker();
-            }
-        }
-
-        function stopStream() {
-            const modal = doc.getElementById('mageco-cam-modal');
-            if (currentStream) {
-                currentStream.getTracks().forEach(t => t.stop());
-                currentStream = null;
-            }
-            modal.style.display = 'none';
-        }
-
-        doc.getElementById('mageco-cam-close').onclick = stopStream;
-        doc.getElementById('mageco-cam-switch').onclick = function() {
-            facingMode = (facingMode === 'environment') ? 'user' : 'environment';
-            startStream();
-        };
-
-        doc.getElementById('mageco-cam-snap').onclick = function() {
-            const video = doc.getElementById('mageco-cam-video');
-            const canvas = doc.createElement('canvas');
-            canvas.width = video.videoWidth || 1280;
-            canvas.height = video.videoHeight || 720;
-            canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-            canvas.toBlob(function(blob) {
-                const file = new File([blob], "camera_" + Date.now() + ".jpg", { type: "image/jpeg" });
-                const dt = new DataTransfer();
-                dt.items.add(file);
-                fileInput.files = dt.files;
-                fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-                stopStream();
-            }, 'image/jpeg', 0.9);
-        };
 
         const camBtn = doc.createElement('button');
         camBtn.id = 'mageco-cam-btn';
         camBtn.type = 'button';
-        camBtn.title = 'تصوير بالكاميرا';
+        camBtn.title = 'تصوير أو اختيار صورة';
         camBtn.innerHTML = '📷';
         camBtn.style.cssText = 'background:transparent;border:none;font-size:20px;cursor:pointer;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;opacity:0.9;';
         camBtn.onclick = function(e) {
             e.preventDefault();
             e.stopPropagation();
-            startStream();
+            if (!isMobile && win.openDesktopCam) {
+                win.openDesktopCam();
+            } else {
+                fileInput.removeAttribute('capture');
+                fileInput.setAttribute('accept', 'image/*');
+                fileInput.click();
+                setTimeout(() => {
+                    fileInput.setAttribute('accept', '.pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg');
+                }, 1500);
+            }
         };
 
         micBtn.parentNode.insertBefore(camBtn, micBtn);
     }
-    setInterval(setupCameraModal, 600);
+    setInterval(setupUI, 500);
 })();
 </script>
 """, height=0, width=0)
 
-DB_FILE = "mageco_chats.db"
+# --- نظام حفظ المحادثات المعزول لكل مستخدم ---
+DB_FILE = "mageco_private_chats.db"
 MAX_SAVED_CHATS = 15
+
+# تحديد هوية المستخدم (حساب جوجل إن سجل دخول، أو معرف جهازه الفريد uid)
+try:
+    if st.user.is_logged_in and getattr(st.user, "email", None):
+        owner_id = f"google_{st.user.email}"
+    else:
+        owner_id = st.query_params.get("uid", "guest_default")
+except Exception:
+    owner_id = st.query_params.get("uid", "guest_default")
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
-    conn.execute("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT, updated_at TEXT, messages TEXT)")
+    conn.execute("CREATE TABLE IF NOT EXISTS user_chats (id TEXT PRIMARY KEY, owner_id TEXT, title TEXT, updated_at TEXT, messages TEXT)")
     conn.commit()
     conn.close()
 
-def get_all_chats():
+def get_user_chats(uid):
     init_db()
     conn = sqlite3.connect(DB_FILE)
-    rows = conn.execute("SELECT id, title, updated_at FROM chats ORDER BY updated_at DESC LIMIT ?", (MAX_SAVED_CHATS,)).fetchall()
+    rows = conn.execute(
+        "SELECT id, title, updated_at FROM user_chats WHERE owner_id = ? ORDER BY updated_at DESC LIMIT ?",
+        (uid, MAX_SAVED_CHATS)
+    ).fetchall()
     conn.close()
     return rows
 
-def load_chat_messages(chat_id):
+def load_chat_messages(chat_id, uid):
     init_db()
     conn = sqlite3.connect(DB_FILE)
-    row = conn.execute("SELECT messages FROM chats WHERE id = ?", (chat_id,)).fetchone()
+    row = conn.execute("SELECT messages FROM user_chats WHERE id = ? AND owner_id = ?", (chat_id, uid)).fetchone()
     conn.close()
     if row:
         return json.loads(row[0])
     return []
 
-def save_chat_messages(chat_id, msgs):
+def save_chat_messages(chat_id, uid, msgs):
     if not msgs:
         return
     init_db()
@@ -268,17 +276,20 @@ def save_chat_messages(chat_id, msgs):
     now = datetime.now().isoformat()
     conn = sqlite3.connect(DB_FILE)
     conn.execute(
-        "INSERT OR REPLACE INTO chats (id, title, updated_at, messages) VALUES (?, ?, ?, ?)",
-        (chat_id, title, now, json.dumps(msgs, ensure_ascii=False))
+        "INSERT OR REPLACE INTO user_chats (id, owner_id, title, updated_at, messages) VALUES (?, ?, ?, ?, ?)",
+        (chat_id, uid, title, now, json.dumps(msgs, ensure_ascii=False))
     )
-    conn.execute(f"DELETE FROM chats WHERE id NOT IN (SELECT id FROM chats ORDER BY updated_at DESC LIMIT {MAX_SAVED_CHATS})")
+    conn.execute(
+        f"DELETE FROM user_chats WHERE owner_id = ? AND id NOT IN (SELECT id FROM user_chats WHERE owner_id = ? ORDER BY updated_at DESC LIMIT {MAX_SAVED_CHATS})",
+        (uid, uid)
+    )
     conn.commit()
     conn.close()
 
-def delete_chat(chat_id):
+def delete_chat(chat_id, uid):
     init_db()
     conn = sqlite3.connect(DB_FILE)
-    conn.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
+    conn.execute("DELETE FROM user_chats WHERE id = ? AND owner_id = ?", (chat_id, uid))
     conn.commit()
     conn.close()
 
@@ -334,17 +345,18 @@ def load_docs_once(folder="docs"):
 all_chunks, files_list, subjects_list = load_docs_once()
 
 qp_cid = st.query_params.get("cid", None)
-if "current_chat_id" not in st.session_state:
-    saved_list = get_all_chats()
-    if qp_cid:
+if "current_chat_id" not in st.session_state or st.session_state.get("last_owner") != owner_id:
+    st.session_state.last_owner = owner_id
+    saved_list = get_user_chats(owner_id)
+    if qp_cid and any(c[0] == qp_cid for c in saved_list):
         st.session_state.current_chat_id = qp_cid
-        st.session_state.messages = load_chat_messages(qp_cid)
+        st.session_state.messages = load_chat_messages(qp_cid, owner_id)
     elif saved_list:
         st.session_state.current_chat_id = saved_list[0][0]
-        st.session_state.messages = load_chat_messages(saved_list[0][0])
+        st.session_state.messages = load_chat_messages(saved_list[0][0], owner_id)
         st.query_params["cid"] = saved_list[0][0]
     else:
-        new_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+        new_id = f"{owner_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         st.session_state.current_chat_id = new_id
         st.session_state.messages = []
         st.query_params["cid"] = new_id
@@ -353,7 +365,7 @@ with st.sidebar:
     st.subheader("👤 الحساب")
     try:
         if not st.user.is_logged_in:
-            st.caption("تتصفح كزائر (يمكنك الدردشة بحرية)")
+            st.caption("محادثاتك محفوظة ومحمية لهذا الجهاز فقط")
             if st.button("تسجيل الدخول بحساب Google", use_container_width=True):
                 st.login("google")
         else:
@@ -363,7 +375,7 @@ with st.sidebar:
             if st.button("تسجيل الخروج", use_container_width=True):
                 st.logout()
     except Exception:
-        st.caption("وضع الزائر مفعل")
+        st.caption("محادثاتك معزولة ومحمية لهذا الجهاز فقط")
     st.divider()
 
     st.header("🎯 المادة الدراسية")
@@ -380,11 +392,11 @@ with st.sidebar:
         st.session_state.pop("docs_data", None)
         st.rerun()
     if c2.button("🗑️ مسح"):
-        delete_chat(st.session_state.current_chat_id)
+        delete_chat(st.session_state.current_chat_id, owner_id)
         st.session_state.messages = []
         st.rerun()
 
-saved_chats = get_all_chats()
+saved_chats = get_user_chats(owner_id)
 top_c1, top_c2, top_c3 = st.columns([1, 1, 1])
 with top_c1:
     with st.expander("💬", expanded=False):
@@ -395,20 +407,20 @@ with top_c1:
             is_act = (cid == st.session_state.current_chat_id)
             if b1.button(f"{'🟢 ' if is_act else ''}{ctitle}", key=f"top_sel_{cid}", use_container_width=True):
                 st.session_state.current_chat_id = cid
-                st.session_state.messages = load_chat_messages(cid)
+                st.session_state.messages = load_chat_messages(cid, owner_id)
                 st.query_params["cid"] = cid
                 st.rerun()
             if b2.button("🗑️", key=f"top_del_{cid}"):
-                delete_chat(cid)
+                delete_chat(cid, owner_id)
                 if is_act:
-                    nid = datetime.now().strftime("%Y%m%d_%H%M%S")
+                    nid = f"{owner_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
                     st.session_state.current_chat_id = nid
                     st.session_state.messages = []
                     st.query_params["cid"] = nid
                 st.rerun()
 with top_c2:
     if st.button("➕", help="شات جديد"):
-        nid = datetime.now().strftime("%Y%m%d_%H%M%S")
+        nid = f"{owner_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         st.session_state.current_chat_id = nid
         st.session_state.messages = []
         st.query_params["cid"] = nid
@@ -581,7 +593,7 @@ if sub:
     reply = reply or f"⚠️ خطأ:\n{chr(96)}{err}{chr(96)}"
     st.session_state.messages.append({"role": "assistant", "content": reply})
 
-    save_chat_messages(st.session_state.current_chat_id, st.session_state.messages)
+    save_chat_messages(st.session_state.current_chat_id, owner_id, st.session_state.messages)
 
     with st.chat_message("assistant"):
         show_reply(reply, len(st.session_state.messages) - 1, voice_id)
