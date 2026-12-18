@@ -121,6 +121,20 @@ def search_docs(q, chunks, s_filter):
     scored = sorted([(sc, t) for rel, t in filt if (sc := sum(15 for k in kws if k in rel.lower()) + sum(len(re.findall(r'\b' + re.escape(k) + r'\b', t.lower())) * len(k) for k in kws)) >= 10], key=lambda x: x[0], reverse=True)
     return "\n---\n".join(t for sc, t in scored[:2])[:4000]
 
+@st.cache_data(show_spinner=False)
+def get_fast_audio(clean_txt, vid):
+    async def _run():
+        comm = edge_tts.Communicate(clean_txt, vid, rate="+18%")
+        out = bytearray()
+        async for ch in comm.stream():
+            if ch["type"] == "audio":
+                out.extend(ch["data"])
+        return bytes(out)
+    loop = asyncio.new_event_loop()
+    data = loop.run_until_complete(_run())
+    loop.close()
+    return data
+
 def show_reply(text, idx, vid):
     t3 = chr(96) * 3
     pat = t3 + r"python_plot\n(.*?)" + t3
@@ -130,13 +144,20 @@ def show_reply(text, idx, vid):
         try:
             plt.close('all')
             exec(code, {"plt": plt, "patches": patches})
-            if plt.gcf().get_axes(): st.pyplot(plt.gcf())
+            if plt.gcf().get_axes():
+                st.pyplot(plt.gcf())
             plt.close('all')
-        except Exception as e: st.warning(f"خطأ رسم: {e}")
+        except Exception as e:
+            st.warning(f"خطأ رسم: {e}")
+
+    audio_key = f"aud_data_{idx}_{vid}"
     if st.button("🔊", key=f"spk_{idx}"):
-        aud = speak(text, vid)
-        if aud is not None: st.audio(aud, format="audio/mp3", autoplay=True)
-        else: st.warning("تأكد من اتصال الإنترنت لتشغيل الصوت")
+        clean = re.sub(r"\s+", " ", re.sub(r"[#*`_~>\[\]\(\)|]", " ", re.sub(t3 + r".*?" + t3, "", text, flags=re.DOTALL))).strip()
+        if clean:
+            st.session_state[audio_key] = get_fast_audio(clean[:500], vid)
+
+    if audio_key in st.session_state and st.session_state[audio_key]:
+        st.audio(st.session_state[audio_key], format="audio/mp3", autoplay=True)
 
 api_key = st.secrets.get("GEMINI_API_KEY", "")
 if "client" not in st.session_state: st.session_state.client = genai.Client(api_key=api_key)
