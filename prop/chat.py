@@ -17,13 +17,20 @@ st.set_page_config(page_title="المساعد الهندسي الذكي", page_i
 st.markdown("""
 <style>
 #MainMenu,footer,header{visibility:hidden}
-html, body, [data-testid="stAppViewContainer"] {
+html, body, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
     overscroll-behavior-y: none !important;
+    touch-action: pan-y !important;
 }
-.welcome-box{text-align:center;padding:40px 20px}
-.welcome-icon{font-size:70px}
-.welcome-title{font-size:26px;font-weight:700}
-.welcome-sub{font-size:15px;color:#9aa0a6}
+.welcome-box{text-align:center;padding:25px 15px}
+.welcome-icon{font-size:60px}
+.welcome-title{font-size:23px;font-weight:700}
+.welcome-sub{font-size:14px;color:#9aa0a6}
+div[data-testid="stPopover"] > button {
+    border-radius: 20px !important;
+    padding: 4px 12px !important;
+    font-size: 15px !important;
+    border: 1px solid rgba(150, 150, 150, 0.3) !important;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -56,7 +63,7 @@ def save_chat_messages(chat_id, msgs):
     if not msgs:
         return
     init_db()
-    title = msgs[0]["content"][:35].replace("\n", " ") + "..."
+    title = msgs[0]["content"][:32].replace("\n", " ") + "..."
     now = datetime.now().isoformat()
     conn = sqlite3.connect(DB_FILE)
     conn.execute(
@@ -125,14 +132,55 @@ def load_docs_once(folder="docs"):
 
 all_chunks, files_list, subjects_list = load_docs_once()
 
+# قراءة معرف الشات من رابط الصفحة (query_params) حتى لا يضيع أبداً عند عمل Refresh!
+qp_cid = st.query_params.get("cid", None)
+
 if "current_chat_id" not in st.session_state:
-    saved_list = get_all_chats()
-    if saved_list:
-        st.session_state.current_chat_id = saved_list[0][0]
-        st.session_state.messages = load_chat_messages(saved_list[0][0])
+    if qp_cid:
+        st.session_state.current_chat_id = qp_cid
+        st.session_state.messages = load_chat_messages(qp_cid)
     else:
-        st.session_state.current_chat_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+        saved_list = get_all_chats()
+        if saved_list:
+            st.session_state.current_chat_id = saved_list[0][0]
+            st.session_state.messages = load_chat_messages(saved_list[0][0])
+            st.query_params["cid"] = saved_list[0][0]
+        else:
+            new_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+            st.session_state.current_chat_id = new_id
+            st.session_state.messages = []
+            st.query_params["cid"] = new_id
+
+# شريط علوي ظاهر دائماً في التطبيق للوصول للشاتات المحفوظة وبدء شات جديد بضغطة واحدة
+top_c1, top_c2 = st.columns([3, 1.3])
+with top_c1:
+    with st.popover("💬 الشاتات المحفوظة (15)"):
+        saved_chats = get_all_chats()
+        if not saved_chats:
+            st.caption("لا توجد محادثات محفوظة بعد. ابدأ الدردشة وسيتم حفظها تلقائياً!")
+        for cid, ctitle, _ in saved_chats:
+            b1, b2 = st.columns([4, 1])
+            is_act = (cid == st.session_state.current_chat_id)
+            if b1.button(f"{'🟢 ' if is_act else ''}{ctitle}", key=f"top_sel_{cid}", use_container_width=True):
+                st.session_state.current_chat_id = cid
+                st.session_state.messages = load_chat_messages(cid)
+                st.query_params["cid"] = cid
+                st.rerun()
+            if b2.button("🗑️", key=f"top_del_{cid}"):
+                delete_chat(cid)
+                if is_act:
+                    nid = datetime.now().strftime("%Y%m%d_%H%M%S")
+                    st.session_state.current_chat_id = nid
+                    st.session_state.messages = []
+                    st.query_params["cid"] = nid
+                st.rerun()
+with top_c2:
+    if st.button("➕ شات جديد", use_container_width=True):
+        nid = datetime.now().strftime("%Y%m%d_%H%M%S")
+        st.session_state.current_chat_id = nid
         st.session_state.messages = []
+        st.query_params["cid"] = nid
+        st.rerun()
 
 with st.sidebar:
     st.subheader("👤 الحساب")
@@ -149,28 +197,6 @@ with st.sidebar:
                 st.logout()
     except Exception:
         st.caption("وضع الزائر مفعل")
-    st.divider()
-
-    st.subheader("💬 المحادثات المحفوظة (آخر 15)")
-    if st.button("➕ محادثة جديدة", use_container_width=True):
-        st.session_state.current_chat_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-        st.session_state.messages = []
-        st.rerun()
-
-    saved_chats = get_all_chats()
-    for cid, ctitle, _ in saved_chats:
-        col_btn, col_del = st.columns([4, 1])
-        is_active = (cid == st.session_state.current_chat_id)
-        if col_btn.button(f"{'🟢 ' if is_active else ''}{ctitle}", key=f"sel_{cid}", use_container_width=True):
-            st.session_state.current_chat_id = cid
-            st.session_state.messages = load_chat_messages(cid)
-            st.rerun()
-        if col_del.button("🗑️", key=f"del_{cid}"):
-            delete_chat(cid)
-            if is_active:
-                st.session_state.current_chat_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-                st.session_state.messages = []
-            st.rerun()
     st.divider()
 
     st.header("🎯 المادة الدراسية")
@@ -302,15 +328,16 @@ for idx, m in enumerate(st.session_state.messages):
         else:
             st.markdown(m["content"])
 
-with st.expander("📸 تصوير مسألة أو دائرة بالكاميرا", expanded=False):
-    cam_pic = st.camera_input("التقط صورة ثم اكتب سؤالك بالأسفل أو أرسلها مباشرة")
+cam_pic = None
+with st.popover("📷 كاميرا"):
+    cam_pic = st.camera_input("التقط صورة للمسألة ثم أرسل سؤالك")
 
 sub = st.chat_input(f"اكتب، أرفق (+)، أو تحدث (🎤) في ({subj})...", accept_file=True, accept_audio=True, file_type=["pdf", "docx", "pptx", "txt", "png", "jpg", "jpeg"])
 
-if sub:
-    prompt_txt = sub.text or ("🎤 [رسالة صوتية]" if sub.audio else ("📸 اشرح وحل الصورة الملتقطة بالكاميرا." if cam_pic else "اشرح الملف المرفق."))
-    files_in = sub.files or []
-    audio_bytes = sub.audio.getvalue() if sub.audio else None
+if sub or cam_pic:
+    prompt_txt = (sub.text if sub else "") or ("🎤 [رسالة صوتية]" if (sub and sub.audio) else ("📸 اشرح وحل الصورة الملتقطة بالكاميرا." if cam_pic else "اشرح الملف المرفق."))
+    files_in = (sub.files if sub else []) or []
+    audio_bytes = sub.audio.getvalue() if (sub and sub.audio) else None
 
     if not is_clean_input(prompt_txt):
         st.warning("⚠️ من فضلك التزم بالأسلوب المهذب والمحتوى الهندسي والبرمجي.")
@@ -341,7 +368,7 @@ if sub:
 
     ctx = search_docs(prompt_txt, all_chunks, subj) if not audio_bytes else ""
     t3 = chr(96) * 3
-    sys_msg = f"أنت مهندس خبير ومساعد ذكي شامل في كل العلوم، الهندسة، والبرمجة، وتتحدث بلهجة مصرية واضحة ومهذبة تماماً. ممنوع نهائياً استخدام أو ترديد أي شتائم أو ألفاظ غير لائقة. 1- الأسئلة النظرية: اشرح باللغة العربية فقط وبوضوح تام، وممنوع نهائياً كتابة أي أكواد برمجية في الأسئلة النظرية إلا إذا طلب المستخدم كلمة (كود) صراحةً. 2- الرسومات التوضيحية: إذا احتاج الشرح رسماً هندسياً أو طلب المستخدم رسماً، ارسمه مباشرة داخل بلوك {t3}python_plot ... {t3} فقط (بدون كتابة الكود في الشرح النصي، مع تفعيل ax.axis('off') في مخططات PLC وكتابة أسماء العناصر بالإنجليزية بوضوح). 3- الأسئلة البرمجية: اكتب الكود المطلوب فقط عندما يطلب المستخدم كتابة كود برمججي داخل {t3}python ... {t3}. 4- الكتب والمعرفة الخارجية: ادمج معلومات (المنهج) المرفق مع شرحك مع ذكر المصدر، وإذا كان المنهج ناقصاً أو فارغاً اعتمد فوراً على معلوماتك الواسعة دون أن تقول 'غير موجود في المنهج'."
+    sys_msg = f"أنت مهندس خبير ومساعد ذكي شامل في كل العلوم، الهندسة، والبرمجة، وتتحدث بلهجة مصرية واضحة ومهذبة تماماً. ممنوع نهائياً استخدام أو ترديد أي شتائم أو ألفاظ غير لائقة. 1- الأسئلة النظرية: اشرح باللغة العربية فقط وبوضوح تام، وممنوع نهائياً كتابة أي أكواد برمجية في الأسئلة النظرية إلا إذا طلب المستخدم كلمة (كود) صراحةً. 2- الرسومات التوضيحية: إذا احتاج الشرح رسماً هندسياً أو طلب المستخدم رسماً، ارسمه مباشرة داخل بلوك {t3}python_plot ... {t3} فقط (بدون كتابة الكود في الشرح النصي، مع تفعيل ax.axis('off') في مخططات PLC وكتابة أسماء العناصر بالإنجليزية بوضوح). 3- الأسئلة البرمجية: اكتب الكود المطلوب فقط عندما يطلب المستخدم كتابة كود برمجي داخل {t3}python ... {t3}. 4- الكتب والمعرفة الخارجية: ادمج معلومات (المنهج) المرفق مع شرحك مع ذكر المصدر، وإذا كان المنهج ناقصاً أو فارغاً اعتمد فوراً على معلوماتك الواسعة دون أن تقول 'غير موجود في المنهج'."
     hist = "\n".join([f"{m['role']}: {re.sub(t3 + r'python_plot.*?' + t3, '[رسم مخطط]', m['content'], flags=re.DOTALL)}" for m in st.session_state.messages[-40:]])
     full_q = f"المرفق:\n{att_txt}\n\nالمنهج:\n{ctx}\n\nتاريخ المحادثة:\n{hist}\n\nسؤال المستخدم الحالي: {prompt_txt}"
     contents = [full_q] + att_imgs + ([types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav")] if audio_bytes else [])
@@ -364,6 +391,7 @@ if sub:
     st.session_state.messages.append({"role": "assistant", "content": reply})
 
     save_chat_messages(st.session_state.current_chat_id, st.session_state.messages)
+    st.query_params["cid"] = st.session_state.current_chat_id
 
     with st.chat_message("assistant"):
         show_reply(reply, len(st.session_state.messages) - 1, voice_id)
