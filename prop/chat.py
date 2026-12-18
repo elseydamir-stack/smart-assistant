@@ -1,6 +1,7 @@
 import os, re, asyncio, io, sqlite3, json
 from datetime import datetime
 import streamlit as st
+import streamlit.components.v1 as components
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 from pypdf import PdfReader
@@ -17,22 +18,56 @@ st.set_page_config(page_title="المساعد الهندسي الذكي", page_i
 st.markdown("""
 <style>
 #MainMenu,footer,header{visibility:hidden}
-html, body, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+html, body, [data-testid="stAppViewContainer"] {
     overscroll-behavior-y: none !important;
-    touch-action: pan-y !important;
+    -webkit-overflow-scrolling: touch !important;
 }
-.welcome-box{text-align:center;padding:25px 15px}
-.welcome-icon{font-size:60px}
-.welcome-title{font-size:23px;font-weight:700}
+.welcome-box{text-align:center;padding:30px 20px}
+.welcome-icon{font-size:65px}
+.welcome-title{font-size:24px;font-weight:700}
 .welcome-sub{font-size:14px;color:#9aa0a6}
-div[data-testid="stPopover"] > button {
-    border-radius: 20px !important;
-    padding: 4px 12px !important;
-    font-size: 15px !important;
-    border: 1px solid rgba(150, 150, 150, 0.3) !important;
-}
 </style>
 """, unsafe_allow_html=True)
+
+components.html("""
+<script>
+(function() {
+    function injectCamBtn() {
+        const doc = window.parent.document;
+        const chatInput = doc.querySelector('[data-testid="stChatInput"]');
+        if (!chatInput || doc.getElementById('mageco-cam-btn')) return;
+
+        const fileInput = chatInput.querySelector('input[type="file"]');
+        const micBtn = chatInput.querySelector('button[aria-label*="audio"], button[aria-label*="Record"], button[data-testid="stChatInputAudioButton"]') 
+                    || chatInput.querySelectorAll('button')[chatInput.querySelectorAll('button').length - 2];
+
+        if (!fileInput || !micBtn) return;
+
+        const camBtn = doc.createElement('button');
+        camBtn.id = 'mageco-cam-btn';
+        camBtn.type = 'button';
+        camBtn.title = 'التقاط صورة بالكاميرا';
+        camBtn.innerHTML = '📷';
+        camBtn.style.cssText = 'background:transparent;border:none;font-size:20px;cursor:pointer;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;opacity:0.85;';
+
+        camBtn.onclick = function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            fileInput.setAttribute('accept', 'image/*');
+            fileInput.setAttribute('capture', 'environment');
+            fileInput.click();
+            setTimeout(() => {
+                fileInput.removeAttribute('capture');
+                fileInput.setAttribute('accept', '.pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg');
+            }, 1000);
+        };
+
+        micBtn.parentNode.insertBefore(camBtn, micBtn);
+    }
+    setInterval(injectCamBtn, 700);
+})();
+</script>
+""", height=0, width=0)
 
 DB_FILE = "mageco_chats.db"
 MAX_SAVED_CHATS = 15
@@ -63,7 +98,7 @@ def save_chat_messages(chat_id, msgs):
     if not msgs:
         return
     init_db()
-    title = msgs[0]["content"][:32].replace("\n", " ") + "..."
+    title = msgs[0]["content"][:35].replace("\n", " ") + "..."
     now = datetime.now().isoformat()
     conn = sqlite3.connect(DB_FILE)
     conn.execute(
@@ -132,55 +167,21 @@ def load_docs_once(folder="docs"):
 
 all_chunks, files_list, subjects_list = load_docs_once()
 
-# قراءة معرف الشات من رابط الصفحة (query_params) حتى لا يضيع أبداً عند عمل Refresh!
 qp_cid = st.query_params.get("cid", None)
-
 if "current_chat_id" not in st.session_state:
+    saved_list = get_all_chats()
     if qp_cid:
         st.session_state.current_chat_id = qp_cid
         st.session_state.messages = load_chat_messages(qp_cid)
+    elif saved_list:
+        st.session_state.current_chat_id = saved_list[0][0]
+        st.session_state.messages = load_chat_messages(saved_list[0][0])
+        st.query_params["cid"] = saved_list[0][0]
     else:
-        saved_list = get_all_chats()
-        if saved_list:
-            st.session_state.current_chat_id = saved_list[0][0]
-            st.session_state.messages = load_chat_messages(saved_list[0][0])
-            st.query_params["cid"] = saved_list[0][0]
-        else:
-            new_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-            st.session_state.current_chat_id = new_id
-            st.session_state.messages = []
-            st.query_params["cid"] = new_id
-
-# شريط علوي ظاهر دائماً في التطبيق للوصول للشاتات المحفوظة وبدء شات جديد بضغطة واحدة
-top_c1, top_c2 = st.columns([3, 1.3])
-with top_c1:
-    with st.popover("💬 الشاتات المحفوظة (15)"):
-        saved_chats = get_all_chats()
-        if not saved_chats:
-            st.caption("لا توجد محادثات محفوظة بعد. ابدأ الدردشة وسيتم حفظها تلقائياً!")
-        for cid, ctitle, _ in saved_chats:
-            b1, b2 = st.columns([4, 1])
-            is_act = (cid == st.session_state.current_chat_id)
-            if b1.button(f"{'🟢 ' if is_act else ''}{ctitle}", key=f"top_sel_{cid}", use_container_width=True):
-                st.session_state.current_chat_id = cid
-                st.session_state.messages = load_chat_messages(cid)
-                st.query_params["cid"] = cid
-                st.rerun()
-            if b2.button("🗑️", key=f"top_del_{cid}"):
-                delete_chat(cid)
-                if is_act:
-                    nid = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    st.session_state.current_chat_id = nid
-                    st.session_state.messages = []
-                    st.query_params["cid"] = nid
-                st.rerun()
-with top_c2:
-    if st.button("➕ شات جديد", use_container_width=True):
-        nid = datetime.now().strftime("%Y%m%d_%H%M%S")
-        st.session_state.current_chat_id = nid
+        new_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+        st.session_state.current_chat_id = new_id
         st.session_state.messages = []
-        st.query_params["cid"] = nid
-        st.rerun()
+        st.query_params["cid"] = new_id
 
 with st.sidebar:
     st.subheader("👤 الحساب")
@@ -217,6 +218,36 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
+saved_chats = get_all_chats()
+top_c1, top_c2 = st.columns([3, 2])
+with top_c1:
+    with st.expander(f"💬 الشاتات المحفوظة ({len(saved_chats)}/{MAX_SAVED_CHATS})", expanded=False):
+        if not saved_chats:
+            st.caption("لا توجد محادثات محفوظة بعد.")
+        for cid, ctitle, _ in saved_chats:
+            b1, b2 = st.columns([4, 1])
+            is_act = (cid == st.session_state.current_chat_id)
+            if b1.button(f"{'🟢 ' if is_act else ''}{ctitle}", key=f"top_sel_{cid}", use_container_width=True):
+                st.session_state.current_chat_id = cid
+                st.session_state.messages = load_chat_messages(cid)
+                st.query_params["cid"] = cid
+                st.rerun()
+            if b2.button("🗑️", key=f"top_del_{cid}"):
+                delete_chat(cid)
+                if is_act:
+                    nid = datetime.now().strftime("%Y%m%d_%H%M%S")
+                    st.session_state.current_chat_id = nid
+                    st.session_state.messages = []
+                    st.query_params["cid"] = nid
+                st.rerun()
+with top_c2:
+    if st.button("➕ شات جديد", use_container_width=True):
+        nid = datetime.now().strftime("%Y%m%d_%H%M%S")
+        st.session_state.current_chat_id = nid
+        st.session_state.messages = []
+        st.query_params["cid"] = nid
+        st.rerun()
+
 @st.cache_data(show_spinner=False)
 def _tts_cached(txt, vid):
     async def _run():
@@ -236,7 +267,7 @@ def _tts_cached(txt, vid):
 
 def speak(text, vid):
     t3 = chr(96) * 3
-    clean = re.sub(r"\s+", " ", re.sub(r"[#*`_~>\[\]\(\)\|]", " ", re.sub(t3 + r".*?" + t3, "", text, flags=re.DOTALL))).strip()
+    clean = re.sub(r"\s+", " ", re.sub(r"[#*`_~>\[\]\(\)|]", " ", re.sub(t3 + r".*?" + t3, "", text, flags=re.DOTALL))).strip()
     if not clean:
         return None
     try:
@@ -305,7 +336,7 @@ def show_reply(text, idx, vid):
 
     audio_key = f"aud_data_{idx}_{vid}"
     if st.button("🔊", key=f"spk_{idx}"):
-        clean = re.sub(r"\s+", " ", re.sub(r"[#*`_~>\[\]\(\)\|]", " ", re.sub(t3 + r".*?" + t3, "", text, flags=re.DOTALL))).strip()
+        clean = re.sub(r"\s+", " ", re.sub(r"[#*`_~>\[\]\(\)|]", " ", re.sub(t3 + r".*?" + t3, "", text, flags=re.DOTALL))).strip()
         if clean:
             st.session_state[audio_key] = get_fast_audio(clean[:500], vid)
 
@@ -328,24 +359,18 @@ for idx, m in enumerate(st.session_state.messages):
         else:
             st.markdown(m["content"])
 
-cam_pic = None
-with st.popover("📷 كاميرا"):
-    cam_pic = st.camera_input("التقط صورة للمسألة ثم أرسل سؤالك")
+sub = st.chat_input(f"اكتب، صوّر (📷)، أو تحدث (🎤)...", accept_file=True, accept_audio=True, file_type=["pdf", "docx", "pptx", "txt", "png", "jpg", "jpeg"])
 
-sub = st.chat_input(f"اكتب، أرفق (+)، أو تحدث (🎤) في ({subj})...", accept_file=True, accept_audio=True, file_type=["pdf", "docx", "pptx", "txt", "png", "jpg", "jpeg"])
-
-if sub or cam_pic:
-    prompt_txt = (sub.text if sub else "") or ("🎤 [رسالة صوتية]" if (sub and sub.audio) else ("📸 اشرح وحل الصورة الملتقطة بالكاميرا." if cam_pic else "اشرح الملف المرفق."))
-    files_in = (sub.files if sub else []) or []
-    audio_bytes = sub.audio.getvalue() if (sub and sub.audio) else None
+if sub:
+    prompt_txt = sub.text or ("🎤 [رسالة صوتية]" if sub.audio else "اشرح وحل الملف أو الصورة المرفقة.")
+    files_in = sub.files or []
+    audio_bytes = sub.audio.getvalue() if sub.audio else None
 
     if not is_clean_input(prompt_txt):
         st.warning("⚠️ من فضلك التزم بالأسلوب المهذب والمحتوى الهندسي والبرمجي.")
         st.stop()
 
     att_labels = [f.name for f in files_in]
-    if cam_pic:
-        att_labels.append("لقطة_كاميرا.jpg")
     disp = prompt_txt + (f"\n📎 `{', '.join(att_labels)}`" if att_labels else "")
 
     st.session_state.messages.append({"role": "user", "content": disp})
@@ -353,11 +378,6 @@ if sub or cam_pic:
         st.markdown(disp)
 
     att_txt, att_imgs = "", []
-    if cam_pic:
-        c_img = Image.open(cam_pic)
-        st.image(c_img, width=250)
-        att_imgs.append(c_img)
-
     for f in files_in:
         ft, fi = read_att(f)
         if ft:
@@ -391,7 +411,6 @@ if sub or cam_pic:
     st.session_state.messages.append({"role": "assistant", "content": reply})
 
     save_chat_messages(st.session_state.current_chat_id, st.session_state.messages)
-    st.query_params["cid"] = st.session_state.current_chat_id
 
     with st.chat_message("assistant"):
         show_reply(reply, len(st.session_state.messages) - 1, voice_id)
