@@ -10,13 +10,25 @@ from docx import Document
 from pptx import Presentation
 import edge_tts
 
-st.set_page_config(page_title="المساعد الهندسي الذكي", page_icon="⚙️", layout="wide", initial_sidebar_state="collapsed")
-st.markdown("<style>#MainMenu,footer{visibility:hidden}.welcome-box{text-align:center;padding:40px 20px}.welcome-icon{font-size:70px}.welcome-title{font-size:26px;font-weight:700}.welcome-sub{font-size:15px;color:#9aa0a6}</style>", unsafe_allow_html=True)
+# 1. إعداد التطبيق ليظهر كبرنامج هاتف مستقل
+st.set_page_config(page_title="المساعد الهندسي الذكي", page_icon="⚙️", layout="centered", initial_sidebar_state="collapsed")
 
+# 2. إخفاء قوائم وشريط Streamlit العلوي وتنسيق الواجهة مثل Gemini
+st.markdown("""
+<style>
+#MainMenu, footer, header {visibility: hidden;}
+.welcome-box {text-align:center; padding:30px 15px;}
+.welcome-icon {font-size:65px;}
+.welcome-title {font-size:24px; font-weight:700;}
+.welcome-sub {font-size:14px; color:#9aa0a6;}
+</style>
+""", unsafe_allow_html=True)
+
+# 3. تحميل الملفات من مجلد نسبي (يعمل على الكمبيوتر والسيرفر)
 def load_docs_once(folder="docs"):
     if "docs_data" in st.session_state: return st.session_state.docs_data
     if not os.path.exists(folder):
-        os.makedirs(folder)
+        os.makedirs(folder, exist_ok=True)
         st.session_state.docs_data = ([], [], [])
         return st.session_state.docs_data
     chunks, files_out, subjs = [], [], set()
@@ -52,7 +64,24 @@ def load_docs_once(folder="docs"):
 
 all_chunks, files_list, subjects_list = load_docs_once()
 
+# 4. القائمة الجانبية: التسجيل الاختياري بحساب جوجل + إعدادات المادة والصوت
 with st.sidebar:
+    st.subheader("👤 الحساب")
+    try:
+        if not st.user.is_logged_in:
+            st.caption("تتصفح كزائر (يمكنك الدردشة بحرية)")
+            if st.button("تسجيل الدخول بحساب Google", use_container_width=True):
+                st.login("google")
+        else:
+            if hasattr(st.user, "picture") and st.user.picture:
+                st.image(st.user.picture, width=45)
+            st.success(f"أهلاً، {st.user.name}")
+            if st.button("تسجيل الخروج", use_container_width=True):
+                st.logout()
+    except Exception:
+        st.caption("وضع الزائر مفعل")
+
+    st.divider()
     st.header("🎯 المادة الدراسية")
     subj = st.selectbox("اختر الفولدر:", ["الكل"] + subjects_list)
     if st.session_state.get("last_subj") != subj:
@@ -123,8 +152,12 @@ def show_reply(text, idx, vid):
         if aud is not None: st.audio(aud, format="audio/mp3", autoplay=True)
         else: st.warning("تأكد من اتصال الإنترنت لتشغيل الصوت")
 
-if "client" not in st.session_state: st.session_state.client = genai.Client(api_key="AQ.Ab8RN6IWX-AybiXaZT0bilNblJC2fymdZ0zyYnRr7Ms1dfwVFg")
-if "messages" not in st.session_state: st.session_state.messages = []
+# 5. قراءة مفتاح Gemini بأمان من إعدادات Streamlit
+api_key = st.secrets.get("GEMINI_API_KEY", "")
+if "client" not in st.session_state:
+    st.session_state.client = genai.Client(api_key=api_key)
+if "messages" not in st.session_state:
+    st.session_state.messages = []
 
 if not st.session_state.messages:
     st.markdown(f'<div class="welcome-box"><div class="welcome-icon">⚙️🤖</div><div class="welcome-title">أهلاً بك في مساعدك الهندسي الذكي</div><div class="welcome-sub">اسأل بالصوت أو الكتابة، أو أرفق ملفاتك في <b>{subj}</b></div></div>', unsafe_allow_html=True)
@@ -158,11 +191,5 @@ if sub:
     contents = [full_q] + att_imgs + ([types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav")] if audio_bytes else [])
     reply, err = None, ""
     with st.spinner("⚡"):
-        for mod in ["gemini-3.1-flash-lite", "gemini-3.1-flash", "gemini-3-flash-preview"]:
+        for mod in ["gemini-2.5-flash", "gemini-2.0-flash"]:
             try:
-                reply = st.session_state.client.models.generate_content(model=mod, contents=contents, config=types.GenerateContentConfig(system_instruction=sys_msg, temperature=0.3)).text
-                break
-            except Exception as e: err = str(e)
-    reply = reply or f"⚠️ خطأ:\n`{err}`"
-    st.session_state.messages.append({"role": "assistant", "content": reply})
-    with st.chat_message("assistant"): show_reply(reply, len(st.session_state.messages) - 1, voice_id)
