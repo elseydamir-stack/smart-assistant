@@ -111,7 +111,7 @@ div[data-testid="stHorizontalBlock"]:first-of-type button {{
 </style>
 """, unsafe_allow_html=True)
 
-# حقن نافذة كاميرا حقيقية (Live Video Stream) تفتح عند الضغط على 📷 في المستطيل وتلتقط صورة وترفقها فوراً في stChatInput
+# كاميرا ذكية مزدوجة: تحاول فتح الكاميرا الحية أولاً (للابتوب/المتصفح)، وإذا منعها WebView الموبايل تفتح كاميرا/استوديو الأندرويد فوراً
 components.html("""
 <script>
 (function() {
@@ -125,12 +125,13 @@ components.html("""
         if (!chatInput || doc.getElementById('mageco-cam-btn')) return;
 
         const fileInput = chatInput.querySelector('input[type="file"]');
+        const plusBtn = chatInput.querySelector('button[aria-label*="Upload"], button[data-testid="stChatInputFileUploadButton"]')
+                     || chatInput.querySelectorAll('button')[0];
         const micBtn = chatInput.querySelector('button[aria-label*="audio"], button[aria-label*="Record"], button[data-testid="stChatInputAudioButton"]') 
                     || chatInput.querySelectorAll('button')[chatInput.querySelectorAll('button').length - 2];
 
         if (!fileInput || !micBtn) return;
 
-        // إنشاء نافذة الكاميرا الحية
         if (!doc.getElementById('mageco-cam-modal')) {
             const modal = doc.createElement('div');
             modal.id = 'mageco-cam-modal';
@@ -149,11 +150,28 @@ components.html("""
         let currentStream = null;
         let facingMode = 'environment';
 
+        function fallbackToNativePicker() {
+            fileInput.removeAttribute('capture');
+            fileInput.setAttribute('accept', 'image/*');
+            try {
+                fileInput.click();
+            } catch (e) {
+                if (plusBtn) plusBtn.click();
+            }
+            setTimeout(() => {
+                fileInput.setAttribute('accept', '.pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg');
+            }, 1500);
+        }
+
         async function startStream() {
             const modal = doc.getElementById('mageco-cam-modal');
             const video = doc.getElementById('mageco-cam-video');
             if (currentStream) {
                 currentStream.getTracks().forEach(t => t.stop());
+            }
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                fallbackToNativePicker();
+                return;
             }
             try {
                 currentStream = await navigator.mediaDevices.getUserMedia({
@@ -163,10 +181,7 @@ components.html("""
                 video.srcObject = currentStream;
                 modal.style.display = 'flex';
             } catch (err) {
-                // في حال تعذر فتح الكاميرا الحية، نفتح اختيار الصور كبديل
-                fileInput.removeAttribute('capture');
-                fileInput.setAttribute('accept', 'image/*');
-                fileInput.click();
+                fallbackToNativePicker();
             }
         }
 
