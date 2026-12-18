@@ -15,56 +15,112 @@ from gtts import gTTS
 
 st.set_page_config(page_title="المساعد الهندسي الذكي", page_icon="⚙️", layout="centered", initial_sidebar_state="collapsed")
 
-st.markdown("""
+if "theme_mode" not in st.session_state:
+    st.session_state.theme_mode = "light"
+
+is_dark = (st.session_state.theme_mode == "dark")
+
+theme_css = """
+    [data-testid="stAppViewContainer"], .stApp, body, html {
+        background-color: #0e1117 !important;
+        color: #f1f5f9 !important;
+    }
+    [data-testid="stChatMessage"] {
+        background-color: #1e293b !important;
+        color: #f8fafc !important;
+        border: 1px solid #334155 !important;
+    }
+    [data-testid="stChatMessage"] p, [data-testid="stChatMessage"] span, [data-testid="stChatMessage"] li {
+        color: #f8fafc !important;
+    }
+    [data-testid="stSidebar"] {
+        background-color: #161b22 !important;
+        color: #f1f5f9 !important;
+    }
+    div[data-testid="stHorizontalBlock"]:first-of-type button,
+    div[data-testid="stHorizontalBlock"]:first-of-type summary {
+        background-color: #1e293b !important;
+        color: #f8fafc !important;
+        border-color: #334155 !important;
+    }
+    [data-testid="stBottom"], [data-testid="stBottom"] > div {
+        background-color: #0e1117 !important;
+    }
+""" if is_dark else """
+    [data-testid="stAppViewContainer"], .stApp, body, html {
+        background-color: #ffffff !important;
+        color: #0f172a !important;
+    }
+    [data-testid="stChatMessage"] {
+        background-color: #f8fafc !important;
+        color: #0f172a !important;
+        border: 1px solid #e2e8f0 !important;
+    }
+    [data-testid="stChatMessage"] p, [data-testid="stChatMessage"] span, [data-testid="stChatMessage"] li {
+        color: #0f172a !important;
+    }
+    [data-testid="stBottom"], [data-testid="stBottom"] > div {
+        background-color: #ffffff !important;
+    }
+"""
+
+st.markdown(f"""
 <style>
-#MainMenu,footer,header{visibility:hidden}
-html, body, [data-testid="stAppViewContainer"] {
+#MainMenu, footer, header, [data-testid="stToolbar"], [data-testid="stDecoration"], [data-testid="stStatusWidget"], .viewerBadge_container__1QSob, .styles_viewerBadge__1yB5_, iframe[title="streamlit_badge"] {{
+    display: none !important;
+    visibility: hidden !important;
+}}
+html, body, [data-testid="stAppViewContainer"] {{
     overscroll-behavior-y: none !important;
     -webkit-overflow-scrolling: touch !important;
-}
-/* تقليل الفراغ الأبيض العلوي لأقصى حد */
-.block-container {
-    padding-top: 0.6rem !important;
-    padding-bottom: 5rem !important;
-}
-/* جعل زر الشاتات وزر شات جديد أيقونات فقط فوق بعض أو جنب بعض بدون كلام */
-div[data-testid="stHorizontalBlock"]:first-of-type {
+}}
+.block-container {{
+    padding-top: 0.4rem !important;
+    padding-bottom: 4.5rem !important;
+}}
+div[data-testid="stHorizontalBlock"]:first-of-type {{
     display: flex !important;
     flex-direction: row !important;
     gap: 8px !important;
     align-items: center !important;
     margin-bottom: 6px !important;
-}
-div[data-testid="stHorizontalBlock"]:first-of-type > div {
+}}
+div[data-testid="stHorizontalBlock"]:first-of-type > div {{
     width: auto !important;
     flex: 0 0 auto !important;
     min-width: unset !important;
-}
-div[data-testid="stHorizontalBlock"]:first-of-type summary {
+}}
+div[data-testid="stHorizontalBlock"]:first-of-type summary {{
     padding: 4px 10px !important;
     font-size: 18px !important;
     min-height: 36px !important;
-}
-div[data-testid="stHorizontalBlock"]:first-of-type summary svg {
+}}
+div[data-testid="stHorizontalBlock"]:first-of-type summary svg {{
     display: none !important;
-}
-div[data-testid="stHorizontalBlock"]:first-of-type button {
+}}
+div[data-testid="stHorizontalBlock"]:first-of-type button {{
     padding: 4px 12px !important;
     font-size: 18px !important;
     min-height: 36px !important;
-}
-.welcome-box{text-align:center;padding:20px 15px}
-.welcome-icon{font-size:60px}
-.welcome-title{font-size:22px;font-weight:700}
-.welcome-sub{font-size:14px;color:#9aa0a6}
+}}
+.welcome-box{{text-align:center;padding:20px 15px}}
+.welcome-icon{{font-size:60px}}
+.welcome-title{{font-size:22px;font-weight:700}}
+.welcome-sub{{font-size:14px;color:#9aa0a6}}
+{theme_css}
 </style>
 """, unsafe_allow_html=True)
 
 components.html("""
 <script>
 (function() {
-    function injectCamBtn() {
+    function cleanUI() {
         const doc = window.parent.document;
+        // إخفاء أي شارة سفلية تابعة لـ Streamlit
+        doc.querySelectorAll('[class*="viewerBadge"], [data-testid="stDecoration"], footer, header').forEach(el => {
+            el.style.display = 'none';
+        });
+
         const chatInput = doc.querySelector('[data-testid="stChatInput"]');
         if (!chatInput || doc.getElementById('mageco-cam-btn')) return;
 
@@ -84,18 +140,18 @@ components.html("""
         camBtn.onclick = function(e) {
             e.preventDefault();
             e.stopPropagation();
+            // فتح اختيار الصور والكاميرا بدون إجبار capture الذي يعلق في بعض إصدارات WebView
+            fileInput.removeAttribute('capture');
             fileInput.setAttribute('accept', 'image/*');
-            fileInput.setAttribute('capture', 'environment');
             fileInput.click();
             setTimeout(() => {
-                fileInput.removeAttribute('capture');
                 fileInput.setAttribute('accept', '.pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg');
-            }, 1000);
+            }, 1500);
         };
 
         micBtn.parentNode.insertBefore(camBtn, micBtn);
     }
-    setInterval(injectCamBtn, 700);
+    setInterval(cleanUI, 600);
 })();
 </script>
 """, height=0, width=0)
@@ -250,7 +306,7 @@ with st.sidebar:
         st.rerun()
 
 saved_chats = get_all_chats()
-top_c1, top_c2 = st.columns([1, 1])
+top_c1, top_c2, top_c3 = st.columns([1, 1, 1])
 with top_c1:
     with st.expander("💬", expanded=False):
         if not saved_chats:
@@ -277,6 +333,11 @@ with top_c2:
         st.session_state.current_chat_id = nid
         st.session_state.messages = []
         st.query_params["cid"] = nid
+        st.rerun()
+with top_c3:
+    theme_icon = "☀️" if is_dark else "🌙"
+    if st.button(theme_icon, help="تبديل الخلفية أبيض / أسود"):
+        st.session_state.theme_mode = "light" if is_dark else "dark"
         st.rerun()
 
 @st.cache_data(show_spinner=False)
