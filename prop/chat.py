@@ -1,4 +1,4 @@
-import os, re, asyncio, io, sqlite3, json, uuid
+import os, re, asyncio, io, sqlite3, json
 from datetime import datetime
 import streamlit as st
 import streamlit.components.v1 as components
@@ -72,10 +72,6 @@ st.markdown(f"""
 div[class*="viewerBadge"], div[class*="StatusWidget"], a[href*="streamlit.io"] {{
     display: none !important;
     visibility: hidden !important;
-    opacity: 0 !important;
-    pointer-events: none !important;
-    height: 0 !important;
-    width: 0 !important;
 }}
 html, body, [data-testid="stAppViewContainer"] {{
     overscroll-behavior-y: none !important;
@@ -118,16 +114,14 @@ div[data-testid="stHorizontalBlock"]:first-of-type button {{
 </style>
 """, unsafe_allow_html=True)
 
-# 1. عزل محادثات كل مستخدم عن الآخر باستخدام معرف فريد لكل جهاز (localStorage + URL uid)
-# 2. إخفاء شارات Streamlit السفلية تماماً
-# 3. زر الكاميرا المدمج
+# 1. عزل محادثات كل شخص بـ pushState (بدون عمل Reload للصفحة حتى لا يفصل المايك أو الكاميرا!)
+# 2. إرجاع أيقونة الكاميرا 📷 جوه المستطيل جنب المايك
 components.html("""
 <script>
 (function() {
     const win = window.parent;
     const doc = win.document;
 
-    // إنشاء أو استرجاع معرف الجهاز الفريد لعزل محادثات كل شخص
     let uid = win.localStorage.getItem('mageco_device_uid');
     if (!uid) {
         uid = 'u_' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
@@ -136,14 +130,12 @@ components.html("""
     const url = new URL(win.location.href);
     if (url.searchParams.get('uid') !== uid) {
         url.searchParams.set('uid', uid);
-        win.location.replace(url.toString());
-        return;
+        win.history.replaceState({}, '', url.toString());
     }
 
     function setupUI() {
-        // إزالة شارة Streamlit الحمراء والتاج من الجذور
-        doc.querySelectorAll('[class*="viewerBadge"], [data-testid="manage-app-button"], [data-testid="stDecoration"], a[href*="streamlit.io"]').forEach(el => {
-            el.remove();
+        doc.querySelectorAll('[class*="viewerBadge"], [data-testid="manage-app-button"], [data-testid="stDecoration"]').forEach(el => {
+            el.style.display = 'none';
         });
 
         const chatInput = doc.querySelector('[data-testid="stChatInput"]');
@@ -230,18 +222,21 @@ components.html("""
 </script>
 """, height=0, width=0)
 
-# --- نظام حفظ المحادثات المعزول لكل مستخدم ---
 DB_FILE = "mageco_private_chats.db"
 MAX_SAVED_CHATS = 15
 
-# تحديد هوية المستخدم (حساب جوجل إن سجل دخول، أو معرف جهازه الفريد uid)
 try:
     if st.user.is_logged_in and getattr(st.user, "email", None):
         owner_id = f"google_{st.user.email}"
     else:
-        owner_id = st.query_params.get("uid", "guest_default")
+        owner_id = st.query_params.get("uid", None)
 except Exception:
-    owner_id = st.query_params.get("uid", "guest_default")
+    owner_id = st.query_params.get("uid", None)
+
+if not owner_id:
+    if "fallback_uid" not in st.session_state:
+        st.session_state.fallback_uid = f"sess_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}"
+    owner_id = st.session_state.fallback_uid
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
@@ -345,8 +340,7 @@ def load_docs_once(folder="docs"):
 all_chunks, files_list, subjects_list = load_docs_once()
 
 qp_cid = st.query_params.get("cid", None)
-if "current_chat_id" not in st.session_state or st.session_state.get("last_owner") != owner_id:
-    st.session_state.last_owner = owner_id
+if "current_chat_id" not in st.session_state:
     saved_list = get_user_chats(owner_id)
     if qp_cid and any(c[0] == qp_cid for c in saved_list):
         st.session_state.current_chat_id = qp_cid
@@ -571,7 +565,7 @@ if sub:
 
     ctx = search_docs(prompt_txt, all_chunks, subj) if not audio_bytes else ""
     t3 = chr(96) * 3
-    sys_msg = f"أنت مهندس خبير ومساعد ذكي شامل في كل العلوم، الهندسة، والبرمجة، وتتحدث بلهجة مصرية واضحة ومهذبة تماماً. ممنوع نهائياً استخدام أو ترديد أي شتائم أو ألفاظ غير لائقة. 1- الأسئلة النظرية: اشرح باللغة العربية فقط وبوضوح تام، وممنوع نهائياً كتابة أي أكواد برمجية في الأسئلة النظرية إلا إذا طلب المستخدم كلمة (كود) صراحةً. 2- الرسومات التوضيحية: إذا احتاج الشرح رسماً هندسياً أو طلب المستخدم رسماً، ارسمه مباشرة داخل بلوك {t3}python_plot ... {t3} فقط (بدون كتابة الكود في الشرح النصي، مع تفعيل ax.axis('off') في مخططات PLC وكتابة أسماء العناصر بالإنجليزية بوضوح). 3- الأسئلة البرمجية: اكتب الكود المطلوب فقط عندما يطلب المستخدم كتابة كود برمجي داخل {t3}python ... {t3}. 4- الكتب والمعرفة الخارجية: ادمج معلومات (المنهج) المرفق مع شرحك مع ذكر المصدر، وإذا كان المنهج ناقصاً أو فارغاً اعتمد فوراً على معلوماتك الواسعة دون أن تقول 'غير موجود في المنهج'."
+    sys_msg = f"أنت مهندس خبير ومساعد ذكي شامل في كل العلوم، الهندسة، والبرمجة، وتتحدث بلهجة مصرية واضحة ومهذبة تماماً. ممنوع نهائياً استخدام أو ترديد أي شتائم أو ألفاظ غير لائقة. 1- الأسئلة النظرية: اشرح باللغة العربية فقط وبوضوح تام، وممنوع نهائياً كتابة أي أكواد برمجية في الأسئلة النظرية إلا إذا طلب المستخدم كلمة (كود) صراحةً. 2- الرسومات التوضيحية: إذا احتاج الشرح رسماً هندسياً أو طلب المستخدم رسماً، ارسمه مباشرة داخل بلوك {t3}python_plot ... {t3} فقط (بدون كتابة الكود في الشرح النصي، مع تفعيل ax.axis('off') في مخططات PLC وكتابة أسماء العناصر بالإنجليزية بوضوح). 3- الأسئلة البرمجية: اكتب الكود المطلوب فقط عندما يطلب المستخدم كتابة كود برمججي داخل {t3}python ... {t3}. 4- الكتب والمعرفة الخارجية: ادمج معلومات (المنهج) المرفق مع شرحك مع ذكر المصدر، وإذا كان المنهج ناقصاً أو فارغاً اعتمد فوراً على معلوماتك الواسعة دون أن تقول 'غير موجود في المنهج'."
     hist = "\n".join([f"{m['role']}: {re.sub(t3 + r'python_plot.*?' + t3, '[رسم مخطط]', m['content'], flags=re.DOTALL)}" for m in st.session_state.messages[-40:]])
     full_q = f"المرفق:\n{att_txt}\n\nالمنهج:\n{ctx}\n\nتاريخ المحادثة:\n{hist}\n\nسؤال المستخدم الحالي: {prompt_txt}"
     contents = [full_q] + att_imgs + ([types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav")] if audio_bytes else [])
