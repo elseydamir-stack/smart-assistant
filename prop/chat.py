@@ -1,4 +1,4 @@
-import os, re, asyncio, io, sqlite3, json
+import os, re, asyncio, io, sqlite3, json, base64
 from datetime import datetime
 import streamlit as st
 import streamlit.components.v1 as components
@@ -111,12 +111,12 @@ div[data-testid="stHorizontalBlock"]:first-of-type button {{
 </style>
 """, unsafe_allow_html=True)
 
+# حقن نافذة كاميرا حقيقية (Live Video Stream) تفتح عند الضغط على 📷 في المستطيل وتلتقط صورة وترفقها فوراً في stChatInput
 components.html("""
 <script>
 (function() {
-    function cleanUI() {
+    function setupCameraModal() {
         const doc = window.parent.document;
-        // إخفاء أي شارة سفلية تابعة لـ Streamlit
         doc.querySelectorAll('[class*="viewerBadge"], [data-testid="stDecoration"], footer, header').forEach(el => {
             el.style.display = 'none';
         });
@@ -130,28 +130,92 @@ components.html("""
 
         if (!fileInput || !micBtn) return;
 
+        // إنشاء نافذة الكاميرا الحية
+        if (!doc.getElementById('mageco-cam-modal')) {
+            const modal = doc.createElement('div');
+            modal.id = 'mageco-cam-modal';
+            modal.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(0,0,0,0.92);z-index:999999;flex-direction:column;align-items:center;justify-content:center;padding:16px;';
+            modal.innerHTML = `
+                <video id="mageco-cam-video" autoplay playsinline style="width:100%;max-width:480px;border-radius:14px;background:#000;max-height:70vh;object-fit:cover;"></video>
+                <div style="display:flex;gap:14px;margin-top:16px;align-items:center;">
+                    <button id="mageco-cam-switch" type="button" style="background:#334155;color:#fff;border:none;border-radius:50%;width:48px;height:48px;font-size:20px;cursor:pointer;">🔄</button>
+                    <button id="mageco-cam-snap" type="button" style="background:#ef4444;color:#fff;border:4px solid #fff;border-radius:50%;width:68px;height:68px;font-size:24px;cursor:pointer;">📸</button>
+                    <button id="mageco-cam-close" type="button" style="background:#334155;color:#fff;border:none;border-radius:50%;width:48px;height:48px;font-size:20px;cursor:pointer;">✖</button>
+                </div>
+            `;
+            doc.body.appendChild(modal);
+        }
+
+        let currentStream = null;
+        let facingMode = 'environment';
+
+        async function startStream() {
+            const modal = doc.getElementById('mageco-cam-modal');
+            const video = doc.getElementById('mageco-cam-video');
+            if (currentStream) {
+                currentStream.getTracks().forEach(t => t.stop());
+            }
+            try {
+                currentStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { ideal: facingMode } },
+                    audio: false
+                });
+                video.srcObject = currentStream;
+                modal.style.display = 'flex';
+            } catch (err) {
+                // في حال تعذر فتح الكاميرا الحية، نفتح اختيار الصور كبديل
+                fileInput.removeAttribute('capture');
+                fileInput.setAttribute('accept', 'image/*');
+                fileInput.click();
+            }
+        }
+
+        function stopStream() {
+            const modal = doc.getElementById('mageco-cam-modal');
+            if (currentStream) {
+                currentStream.getTracks().forEach(t => t.stop());
+                currentStream = null;
+            }
+            modal.style.display = 'none';
+        }
+
+        doc.getElementById('mageco-cam-close').onclick = stopStream;
+        doc.getElementById('mageco-cam-switch').onclick = function() {
+            facingMode = (facingMode === 'environment') ? 'user' : 'environment';
+            startStream();
+        };
+
+        doc.getElementById('mageco-cam-snap').onclick = function() {
+            const video = doc.getElementById('mageco-cam-video');
+            const canvas = doc.createElement('canvas');
+            canvas.width = video.videoWidth || 1280;
+            canvas.height = video.videoHeight || 720;
+            canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+            canvas.toBlob(function(blob) {
+                const file = new File([blob], "camera_" + Date.now() + ".jpg", { type: "image/jpeg" });
+                const dt = new DataTransfer();
+                dt.items.add(file);
+                fileInput.files = dt.files;
+                fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+                stopStream();
+            }, 'image/jpeg', 0.9);
+        };
+
         const camBtn = doc.createElement('button');
         camBtn.id = 'mageco-cam-btn';
         camBtn.type = 'button';
-        camBtn.title = 'التقاط صورة';
+        camBtn.title = 'تصوير بالكاميرا';
         camBtn.innerHTML = '📷';
         camBtn.style.cssText = 'background:transparent;border:none;font-size:20px;cursor:pointer;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;opacity:0.9;';
-
         camBtn.onclick = function(e) {
             e.preventDefault();
             e.stopPropagation();
-            // فتح اختيار الصور والكاميرا بدون إجبار capture الذي يعلق في بعض إصدارات WebView
-            fileInput.removeAttribute('capture');
-            fileInput.setAttribute('accept', 'image/*');
-            fileInput.click();
-            setTimeout(() => {
-                fileInput.setAttribute('accept', '.pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg');
-            }, 1500);
+            startStream();
         };
 
         micBtn.parentNode.insertBefore(camBtn, micBtn);
     }
-    setInterval(cleanUI, 600);
+    setInterval(setupCameraModal, 600);
 })();
 </script>
 """, height=0, width=0)
