@@ -1,4 +1,5 @@
-import os, re, asyncio
+import os, re, asyncio, io, sqlite3
+from datetime import datetime
 import streamlit as st
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
@@ -9,9 +10,78 @@ from google.genai import types
 from docx import Document
 from pptx import Presentation
 import edge_tts
+from gtts import gTTS
 
 st.set_page_config(page_title="المساعد الهندسي الذكي", page_icon="⚙️", layout="centered", initial_sidebar_state="collapsed")
-st.markdown("<style>#MainMenu,footer,header{visibility:hidden}.welcome-box{text-align:center;padding:40px 20px}.welcome-icon{font-size:70px}.welcome-title{font-size:26px;font-weight:700}.welcome-sub{font-size:15px;color:#9aa0a6}</style>", unsafe_allow_html=True)
+
+# منع سحب الصفحة للتحديث (Pull-to-refresh) لتعمل كأنها تطبيق موبايل أصلي
+st.markdown("""
+<style>
+#MainMenu,footer,header{visibility:hidden}
+html, body, [data-testid="stAppViewContainer"] {
+    overscroll-behavior-y: none !important;
+}
+.welcome-box{text-align:center;padding:40px 20px}
+.welcome-icon{font-size:70px}
+.welcome-title{font-size:26px;font-weight:700}
+.welcome-sub{font-size:15px;color:#9aa0a6}
+</style>
+""", unsafe_allow_html=True)
+
+# --- نظام حفظ آخر 15 محادثة بشكل دائم ---
+DB_FILE = "mageco_chats.db"
+MAX_SAVED_CHATS = 15
+
+def init_db():
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT, updated_at TEXT, messages TEXT)")
+    conn.commit()
+    conn.close()
+
+def get_all_chats():
+    init_db()
+    conn = sqlite3.connect(DB_FILE)
+    rows = conn.execute("SELECT id, title, updated_at FROM chats ORDER BY updated_at DESC LIMIT ?", (MAX_SAVED_CHATS,)).fetchall()
+    conn.close()
+    return rows
+
+def load_chat_messages(chat_id):
+    init_db()
+    conn = sqlite3.connect(DB_FILE)
+    row = conn.execute("SELECT messages FROM chats WHERE id = ?", (chat_id,)).fetchone()
+    conn.close()
+    if row:
+        import json
+        return json.loads(row[0])
+    return []
+
+def save_chat_messages(chat_id, msgs):
+    if not msgs:
+        return
+    init_db()
+    import json
+    title = msgs[0]["content"][:35].replace("\n", " ") + "..."
+    now = datetime.now().isoformat()
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute("INSERT OR REPLACE INTO chats (id, title, updated_at, messages) VALUES (?, ?, ?, ?)",
+                 (chat_id, title, now, json.dumps(msgs, ensure_ascii=False)))
+    # الاحتفاظ بآخر 15 محادثة فقط وحذف الأقدم
+    conn.execute(f"DELETE FROM chats WHERE id NOT IN (SELECT id FROM chats ORDER BY updated_at DESC LIMIT {MAX_SAVED_CHATS})")
+    conn.commit()
+    conn.close()
+
+def delete_chat(chat_id):
+    init_db()
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
+    conn.commit()
+    conn.close()
+
+# --- فلتر الألفاظ الخارجة ---
+BAD_WORDS = ["شتيمة1", "شتيمة2"] # أضف هنا أي كلمات تريد حظرها
+def is_clean_input(text):
+    t = text.lower()
+    return not any(w in t for w in BAD_WORDS)
 
 def load_docs_once(folder="docs"):
     if "docs_data" in st.session_state: return st.session_state.docs_data
@@ -52,6 +122,16 @@ def load_docs_once(folder="docs"):
 
 all_chunks, files_list, subjects_list = load_docs_once()
 
+# تهيئة معرف الشات الحالي (إذا لم يكن موجوداً، نفتح أحدث شات محفوظ أو ننشئ واحداً)
+if "current_chat_id" not in st.session_state:
+    saved_list = get_all_chats()
+    if saved_list:
+        st.session_state.current_chat_id = saved_list[0][0]
+        st.session_state.messages = load_chat_messages(saved_list[0][0])
+    else:
+        st.session_state.current_chat_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+        st.session_state.messages = []
+
 with st.sidebar:
     st.subheader("👤 الحساب")
     try:
@@ -64,11 +144,34 @@ with st.sidebar:
             if st.button("تسجيل الخروج", use_container_width=True): st.logout()
     except Exception: st.caption("وضع الزائر مفعل")
     st.divider()
+
+    # --- قسم المحادثات المحفوظة (آخر 15 شات) ---
+    st.subheader("💬 المحادثات المحفوظة (آخر 15)")
+    if st.button("➕ محادثة جديدة", use_container_width=True):
+        st.session_state.current_chat_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+        st.session_state.messages = []
+        st.rerun()
+
+    saved_chats = get_all_chats()
+    for cid, ctitle, _ in saved_chats:
+        col_btn, col_del = st.columns([4, 1])
+        is_active = (cid == st.session_state.current_chat_id)
+        if col_btn.button(f"{'🟢 ' if is_active else ''}{ctitle}", key=f"sel_{cid}", use_container_width=True):
+            st.session_state.current_chat_id = cid
+            st.session_state.messages = load_chat_messages(cid)
+            st.rerun()
+        if col_del.button("🗑️", key=f"del_{cid}"):
+            delete_chat(cid)
+            if is_active:
+                st.session_state.current_chat_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+                st.session_state.messages = []
+            st.rerun()
+    st.divider()
+
     st.header("🎯 المادة الدراسية")
     subj = st.selectbox("اختر الفولدر:", ["الكل"] + subjects_list)
     if st.session_state.get("last_subj") != subj:
         st.session_state.last_subj = subj
-        st.session_state.messages = []
     st.divider()
     voice_choice = st.radio("🎙️ صوت القارئ:", ["شاب مصري (شاكر)", "بنت مصرية (سلمى)"])
     voice_id = "ar-EG-ShakirNeural" if "شاكر" in voice_choice else "ar-EG-SalmaNeural"
@@ -79,6 +182,7 @@ with st.sidebar:
         st.session_state.pop("docs_data", None)
         st.rerun()
     if c2.button("🗑️ مسح"):
+        delete_chat(st.session_state.current_chat_id)
         st.session_state.messages = []
         st.rerun()
 
@@ -121,9 +225,6 @@ def search_docs(q, chunks, s_filter):
     scored = sorted([(sc, t) for rel, t in filt if (sc := sum(15 for k in kws if k in rel.lower()) + sum(len(re.findall(r'\b' + re.escape(k) + r'\b', t.lower())) * len(k) for k in kws)) >= 10], key=lambda x: x[0], reverse=True)
     return "\n---\n".join(t for sc, t in scored[:2])[:4000]
 
-from gtts import gTTS
-import io
-
 @st.cache_data(show_spinner=False)
 def get_fast_audio(clean_txt, vid):
     try:
@@ -132,88 +233,3 @@ def get_fast_audio(clean_txt, vid):
             out = bytearray()
             async for ch in comm.stream():
                 if ch["type"] == "audio":
-                    out.extend(ch["data"])
-            return bytes(out)
-        loop = asyncio.new_event_loop()
-        data = loop.run_until_complete(_run())
-        loop.close()
-        if data:
-            return data
-    except Exception:
-        pass
-    fp = io.BytesIO()
-    gTTS(text=clean_txt, lang="ar").write_to_fp(fp)
-    return fp.getvalue()
-
-def show_reply(text, idx, vid):
-    t3 = chr(96) * 3
-    pat = t3 + r"python_plot\n(.*?)" + t3
-    codes = re.findall(pat, text, re.DOTALL)
-    st.markdown(re.sub(pat, "", text, flags=re.DOTALL))
-    for code in codes:
-        try:
-            plt.close('all')
-            exec(code, {"plt": plt, "patches": patches})
-            if plt.gcf().get_axes():
-                st.pyplot(plt.gcf())
-            plt.close('all')
-        except Exception as e:
-            st.warning(f"خطأ رسم: {e}")
-
-    audio_key = f"aud_data_{idx}_{vid}"
-    if st.button("🔊", key=f"spk_{idx}"):
-        clean = re.sub(r"\s+", " ", re.sub(r"[#*`_~>\[\]\(\)|]", " ", re.sub(t3 + r".*?" + t3, "", text, flags=re.DOTALL))).strip()
-        if clean:
-            st.session_state[audio_key] = get_fast_audio(clean[:500], vid)
-
-    if audio_key in st.session_state and st.session_state[audio_key]:
-        st.audio(st.session_state[audio_key], format="audio/mp3", autoplay=True)
-
-api_key = st.secrets.get("GEMINI_API_KEY", "")
-if "client" not in st.session_state: st.session_state.client = genai.Client(api_key=api_key)
-if "messages" not in st.session_state: st.session_state.messages = []
-
-if not st.session_state.messages:
-    st.markdown(f'<div class="welcome-box"><div class="welcome-icon">⚙️🤖</div><div class="welcome-title">أهلاً بك في مساعدك الهندسي الذكي</div><div class="welcome-sub">اسأل بالصوت أو الكتابة، أو أرفق ملفاتك في <b>{subj}</b></div></div>', unsafe_allow_html=True)
-
-for idx, m in enumerate(st.session_state.messages):
-    with st.chat_message(m["role"]):
-        if m["role"] == "assistant": show_reply(m["content"], idx, voice_id)
-        else: st.markdown(m["content"])
-
-sub = st.chat_input(f"اكتب، أرفق (+)، أو تحدث (🎤) في ({subj})...", accept_file=True, accept_audio=True, file_type=["pdf", "docx", "pptx", "txt", "png", "jpg", "jpeg"])
-
-if sub:
-    prompt_txt = sub.text or ("🎤 [رسالة صوتية]" if sub.audio else "اشرح الملف المرفق.")
-    files_in = sub.files or []
-    audio_bytes = sub.audio.getvalue() if sub.audio else None
-    disp = prompt_txt + (f"\n📎 `{', '.join(f.name for f in files_in)}`" if files_in else "")
-    st.session_state.messages.append({"role": "user", "content": disp})
-    with st.chat_message("user"): st.markdown(disp)
-    att_txt, att_imgs = "", []
-    for f in files_in:
-        ft, fi = read_att(f)
-        if ft: att_txt += f"\n[{f.name}]\n{ft[:10000]}"
-        if fi:
-            st.image(fi, width=250)
-            att_imgs.append(fi)
-    ctx = search_docs(prompt_txt, all_chunks, subj) if not audio_bytes else ""
-    t3 = chr(96) * 3
-    sys_msg = f"أنت مهندس خبير ومساعد ذكي شامل في كل العلوم، الهندسة، والبرمجة، وتتحدث بلهجة مصرية واضحة. 1- الأسئلة النظرية: اشرح باللغة العربية فقط وبوضوح تام، وممنوع نهائياً كتابة أي أكواد برمجية في الأسئلة النظرية إلا إذا طلب المستخدم كلمة (كود) صراحةً. 2- الرسومات التوضيحية: إذا احتاج الشرح رسماً هندسياً أو طلب المستخدم رسماً، ارسمه مباشرة داخل بلوك {t3}python_plot ... {t3} فقط (بدون كتابة الكود في الشرح النصي، مع تفعيل ax.axis('off') في مخططات PLC وكتابة أسماء العناصر بالإنجليزية بوضوح). 3- الأسئلة البرمجية: اكتب الكود المطلوب فقط عندما يطلب المستخدم كتابة كود برمجي داخل {t3}python ... {t3}. 4- الكتب والمعرفة الخارجية: ادمج معلومات (المنهج) المرفق مع شرحك مع ذكر المصدر، وإذا كان المنهج ناقصاً أو فارغاً اعتمد فوراً على معلوماتك الواسعة دون أن تقول 'غير موجود في المنهج'."
-    hist = "\n".join([f"{m['role']}: {re.sub(t3 + r'python_plot.*?' + t3, '[رسم مخطط]', m['content'], flags=re.DOTALL)}" for m in st.session_state.messages[-40:]])
-    full_q = f"المرفق:\n{att_txt}\n\nالمنهج:\n{ctx}\n\nتاريخ المحادثة:\n{hist}\n\nسؤال المستخدم الحالي: {prompt_txt}"
-    contents = [full_q] + att_imgs + ([types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav")] if audio_bytes else [])
-    reply, err = None, ""
-    with st.spinner("⚡"):
-        for mod in ["gemini-3.1-flash-lite", "gemini-3.1-flash", "gemini-3-flash-preview"]:
-            if reply is None:
-                try:
-                    cfg = types.GenerateContentConfig(system_instruction=sys_msg, temperature=0.3)
-                    res = st.session_state.client.models.generate_content(model=mod, contents=contents, config=cfg)
-                    reply = res.text
-                except Exception as e:
-                    err = str(e)
-    reply = reply or f"⚠️ خطأ:\n{chr(96)}{err}{chr(96)}"
-    st.session_state.messages.append({"role": "assistant", "content": reply})
-    with st.chat_message("assistant"):
-        show_reply(reply, len(st.session_state.messages) - 1, voice_id)
