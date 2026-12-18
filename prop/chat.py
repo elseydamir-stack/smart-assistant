@@ -122,7 +122,7 @@ def generate_audio_fast(clean_txt, vid):
         return res
 
 def speak(text, vid):
-    t3 = "\x60\x60\x60"
+    t3 = chr(96) * 3
     clean = re.sub(r"\s+", " ", re.sub(r"[#*`_~>\[\]\(\)|]", " ", re.sub(t3 + r".*?" + t3, "", text, flags=re.DOTALL))).strip()
     if not clean:
         return None
@@ -155,7 +155,7 @@ def search_docs(q, chunks, s_filter):
     return "\n---\n".join(t for sc, t in scored[:2])[:4000]
 
 def show_reply(text, idx, vid):
-    t3 = "\x60\x60\x60"
+    t3 = chr(96) * 3
     pat = t3 + r"python_plot\n(.*?)" + t3
     codes = re.findall(pat, text, re.DOTALL)
     st.markdown(re.sub(pat, "", text, flags=re.DOTALL))
@@ -194,10 +194,10 @@ for idx, m in enumerate(st.session_state.messages):
 
 sub = st.chat_input(f"اكتب، أرفق (+)، أو تحدث (🎤) في ({subj})...", accept_file=True, accept_audio=True, file_type=["pdf", "docx", "pptx", "txt", "png", "jpg", "jpeg"])
 
-if sub:
-    prompt_txt = sub.text or ("🎤 [رسالة صوتية]" if sub.audio else "اشرح الملف المرفق.")
-    files_in = sub.files or []
-    audio_bytes = sub.audio.getvalue() if sub.audio else None
+def run_chat(sub_obj):
+    prompt_txt = sub_obj.text or ("🎤 [رسالة صوتية]" if sub_obj.audio else "اشرح الملف المرفق.")
+    files_in = sub_obj.files or []
+    audio_bytes = sub_obj.audio.getvalue() if sub_obj.audio else None
     disp = prompt_txt + (f"\n📎 `{', '.join(f.name for f in files_in)}`" if files_in else "")
     st.session_state.messages.append({"role": "user", "content": disp})
     with st.chat_message("user"):
@@ -211,6 +211,9 @@ if sub:
             st.image(fi, width=250)
             att_imgs.append(fi)
     ctx = search_docs(prompt_txt, all_chunks, subj) if not audio_bytes else ""
-    t3 = "\x60\x60\x60"
+    t3 = chr(96) * 3
     sys_msg = f"أنت مهندس خبير ومساعد ذكي شامل في كل العلوم، الهندسة، والبرمجة، وتتحدث بلهجة مصرية واضحة. 1- الأسئلة النظرية: اشرح باللغة العربية فقط وبوضوح تام، وممنوع نهائياً كتابة أي أكواد برمجية في الأسئلة النظرية إلا إذا طلب المستخدم كلمة (كود) صراحةً. 2- الرسومات التوضيحية: إذا احتاج الشرح رسماً هندسياً أو طلب المستخدم رسماً، ارسمه مباشرة داخل بلوك {t3}python_plot ... {t3} فقط (بدون كتابة الكود في الشرح النصي، مع تفعيل ax.axis('off') في مخططات PLC وكتابة أسماء العناصر بالإنجليزية بوضوح). 3- الأسئلة البرمجية: اكتب الكود المطلوب فقط عندما يطلب المستخدم كتابة كود برمجي داخل {t3}python ... {t3}. 4- الكتب والمعرفة الخارجية: ادمج معلومات (المنهج) المرفق مع شرحك مع ذكر المصدر، وإذا كان المنهج ناقصاً أو فارغاً اعتمد فوراً على معلوماتك الواسعة دون أن تقول 'غير موجود في المنهج'."
-    hist = "\n".join([f"{m['role']}: {re.sub(t3 + r'python_plot.*?' + t3, '[رسم مخطط]', m['content'], flags=re.DOTALL)}" for m in st.session_state.messages[-40:]])
+    hist_list = []
+    for m in st.session_state.messages[-40:]:
+        clean_m = re.sub(t3 + r'python_plot.*?' + t3, '[رسم مخطط]', m['content'], flags=re.DOTALL)
+        hist_list.append(f"{m['role']}: {clean_m}")
