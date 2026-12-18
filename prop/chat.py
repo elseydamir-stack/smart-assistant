@@ -122,7 +122,7 @@ def generate_audio_fast(clean_txt, vid):
         return res
 
 def speak(text, vid):
-    t3 = chr(96) * 3
+    t3 = "\x60\x60\x60"
     clean = re.sub(r"\s+", " ", re.sub(r"[#*`_~>\[\]\(\)|]", " ", re.sub(t3 + r".*?" + t3, "", text, flags=re.DOTALL))).strip()
     if not clean:
         return None
@@ -155,7 +155,7 @@ def search_docs(q, chunks, s_filter):
     return "\n---\n".join(t for sc, t in scored[:2])[:4000]
 
 def show_reply(text, idx, vid):
-    t3 = chr(96) * 3
+    t3 = "\x60\x60\x60"
     pat = t3 + r"python_plot\n(.*?)" + t3
     codes = re.findall(pat, text, re.DOTALL)
     st.markdown(re.sub(pat, "", text, flags=re.DOTALL))
@@ -211,6 +211,6 @@ if sub:
             st.image(fi, width=250)
             att_imgs.append(fi)
     ctx = search_docs(prompt_txt, all_chunks, subj) if not audio_bytes else ""
-    t3 = chr(96) * 3
+    t3 = "\x60\x60\x60"
     sys_msg = f"أنت مهندس خبير ومساعد ذكي شامل في كل العلوم، الهندسة، والبرمجة، وتتحدث بلهجة مصرية واضحة. 1- الأسئلة النظرية: اشرح باللغة العربية فقط وبوضوح تام، وممنوع نهائياً كتابة أي أكواد برمجية في الأسئلة النظرية إلا إذا طلب المستخدم كلمة (كود) صراحةً. 2- الرسومات التوضيحية: إذا احتاج الشرح رسماً هندسياً أو طلب المستخدم رسماً، ارسمه مباشرة داخل بلوك {t3}python_plot ... {t3} فقط (بدون كتابة الكود في الشرح النصي، مع تفعيل ax.axis('off') في مخططات PLC وكتابة أسماء العناصر بالإنجليزية بوضوح). 3- الأسئلة البرمجية: اكتب الكود المطلوب فقط عندما يطلب المستخدم كتابة كود برمجي داخل {t3}python ... {t3}. 4- الكتب والمعرفة الخارجية: ادمج معلومات (المنهج) المرفق مع شرحك مع ذكر المصدر، وإذا كان المنهج ناقصاً أو فارغاً اعتمد فوراً على معلوماتك الواسعة دون أن تقول 'غير موجود في المنهج'."
     hist = "\n".join([f"{m['role']}: {re.sub(t3 + r'python_plot.*?' + t3, '[رسم مخطط]', m['content'], flags=re.DOTALL)}" for m in st.session_state.messages[-40:]])
