@@ -22,9 +22,40 @@ html, body, [data-testid="stAppViewContainer"] {
     overscroll-behavior-y: none !important;
     -webkit-overflow-scrolling: touch !important;
 }
-.welcome-box{text-align:center;padding:30px 20px}
-.welcome-icon{font-size:65px}
-.welcome-title{font-size:24px;font-weight:700}
+/* تقليل الفراغ الأبيض العلوي لأقصى حد */
+.block-container {
+    padding-top: 0.6rem !important;
+    padding-bottom: 5rem !important;
+}
+/* جعل زر الشاتات وزر شات جديد أيقونات فقط فوق بعض أو جنب بعض بدون كلام */
+div[data-testid="stHorizontalBlock"]:first-of-type {
+    display: flex !important;
+    flex-direction: row !important;
+    gap: 8px !important;
+    align-items: center !important;
+    margin-bottom: 6px !important;
+}
+div[data-testid="stHorizontalBlock"]:first-of-type > div {
+    width: auto !important;
+    flex: 0 0 auto !important;
+    min-width: unset !important;
+}
+div[data-testid="stHorizontalBlock"]:first-of-type summary {
+    padding: 4px 10px !important;
+    font-size: 18px !important;
+    min-height: 36px !important;
+}
+div[data-testid="stHorizontalBlock"]:first-of-type summary svg {
+    display: none !important;
+}
+div[data-testid="stHorizontalBlock"]:first-of-type button {
+    padding: 4px 12px !important;
+    font-size: 18px !important;
+    min-height: 36px !important;
+}
+.welcome-box{text-align:center;padding:20px 15px}
+.welcome-icon{font-size:60px}
+.welcome-title{font-size:22px;font-weight:700}
 .welcome-sub{font-size:14px;color:#9aa0a6}
 </style>
 """, unsafe_allow_html=True)
@@ -46,9 +77,9 @@ components.html("""
         const camBtn = doc.createElement('button');
         camBtn.id = 'mageco-cam-btn';
         camBtn.type = 'button';
-        camBtn.title = 'التقاط صورة بالكاميرا';
+        camBtn.title = 'التقاط صورة';
         camBtn.innerHTML = '📷';
-        camBtn.style.cssText = 'background:transparent;border:none;font-size:20px;cursor:pointer;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;opacity:0.85;';
+        camBtn.style.cssText = 'background:transparent;border:none;font-size:20px;cursor:pointer;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;opacity:0.9;';
 
         camBtn.onclick = function(e) {
             e.preventDefault();
@@ -219,11 +250,11 @@ with st.sidebar:
         st.rerun()
 
 saved_chats = get_all_chats()
-top_c1, top_c2 = st.columns([3, 2])
+top_c1, top_c2 = st.columns([1, 1])
 with top_c1:
-    with st.expander(f"💬 الشاتات المحفوظة ({len(saved_chats)}/{MAX_SAVED_CHATS})", expanded=False):
+    with st.expander("💬", expanded=False):
         if not saved_chats:
-            st.caption("لا توجد محادثات محفوظة بعد.")
+            st.caption("لا توجد محادثات")
         for cid, ctitle, _ in saved_chats:
             b1, b2 = st.columns([4, 1])
             is_act = (cid == st.session_state.current_chat_id)
@@ -241,7 +272,7 @@ with top_c1:
                     st.query_params["cid"] = nid
                 st.rerun()
 with top_c2:
-    if st.button("➕ شات جديد", use_container_width=True):
+    if st.button("➕", help="شات جديد"):
         nid = datetime.now().strftime("%Y%m%d_%H%M%S")
         st.session_state.current_chat_id = nid
         st.session_state.messages = []
